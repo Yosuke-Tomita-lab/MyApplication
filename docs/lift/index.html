@@ -90,6 +90,7 @@
     </div>
     <h3>被験者・荷物</h3>
     <div class="grid g3">
+      <label class="f">身長 (cm)：位置・距離の縮尺を補正<input type="number" id="height" min="100" max="220" step="0.1" placeholder="未入力なら補正なし"></label>
       <label class="f">体重 (kg)<input type="number" id="bodyMass" min="20" max="200" step="0.1" placeholder="未入力ならメッシュ体積から推定"></label>
       <label class="f">性別（身体部分係数 de Leva）<select id="sex"><option value="male">男性</option><option value="female">女性</option></select></label>
       <label class="f">箱の重さ (kg)<input type="number" id="boxMass" min="0" max="100" step="0.1" value="0"></label>
@@ -165,7 +166,7 @@
       <label class="note"><input type="checkbox" id="showMesh" checked> メッシュ</label>
       <label class="note"><input type="checkbox" id="showSkel" checked> 骨格</label>
       <label class="note"><input type="checkbox" id="showTrail" checked> 重心軌跡</label>
-      <span class="note">赤：重心（床への投影つき）　黄：L5/S1 と体幹線　緑：箱</span>
+      <span class="note">赤：重心（床への投影つき）　黄：L5/S1 と背骨（または体幹線）　緑：箱</span>
     </div>
     <div class="grid g2">
       <div id="viewer"></div>
@@ -174,6 +175,13 @@
         <p class="note" id="phaseNow"></p>
       </div>
     </div>
+    <div class="row" style="margin-top:8px">
+      <button id="play3d">▶ 再生</button>
+      <button data-frame="-1">◀ 1コマ</button>
+      <button data-frame="1">1コマ ▶</button>
+      <input type="range" id="seek3d" min="0" max="1" step="0.0005" value="0" style="flex:1; min-width:200px">
+      <span class="clock" id="clock3d">0.000 s</span>
+    </div>
   </section>
 
   <!-- 4. グラフ -->
@@ -181,9 +189,11 @@
     <h2>4. 時系列</h2>
     <div class="grid g2">
       <div><h3>体幹前傾角・側屈角 (°)</h3><canvas class="plot" id="plotTrunk"></canvas></div>
-      <div><h3>股関節・膝関節 屈曲角 (°)</h3><canvas class="plot" id="plotJoints"></canvas></div>
+      <div><h3>股関節・膝関節 屈曲角 (°)：背骨の関節があるときの股関節は骨盤に対する大腿（立位から）</h3><canvas class="plot" id="plotJoints"></canvas></div>
       <div><h3>L5/S1 モーメント (Nm)</h3><canvas class="plot" id="plotMoment"></canvas></div>
       <div><h3>重心位置 (m)：前後・左右は安静立位の足部中央から、上下は床から</h3><canvas class="plot" id="plotCom"></canvas></div>
+      <div><h3>体幹の分節：安静立位からの変化 (°)</h3><canvas class="plot" id="plotSpine"></canvas></div>
+      <div><h3>上部体幹の傾きへの寄与率 (%)：大腿・股関節・腰椎・胸椎</h3><canvas class="plot" id="plotShare"></canvas></div>
     </div>
   </section>
 
@@ -195,6 +205,9 @@
     <div class="tablewrap"><table id="phaseTable"></table></div>
     <h3>イベント時点の値</h3>
     <div class="tablewrap"><table id="eventTable"></table></div>
+    <h3>体幹の分節と寄与率（イベント時点、安静立位からの変化）</h3>
+    <div class="tablewrap"><table id="spineTable"></table></div>
+    <p class="note">上部体幹（胸椎部）の傾きの変化 ＝ 大腿の傾き ＋ 股関節屈曲（骨盤に対する大腿） ＋ 腰椎屈曲（骨盤に対する腰椎部） ＋ 胸椎屈曲（腰椎部に対する胸椎部）。同じ前屈でも、股関節の寄与が大きいほど腰部負担は小さく、腰椎の寄与が大きいほど大きいと考えられます。寄与率は上部体幹が 30° 以上傾いたときに表示します（傾きが小さいと割合が不安定になるため）。</p>
     <div class="grid g2" style="margin-top:8px">
       <div><h3>重心動揺（安静立位〜前屈開始、足首中央に対する重心）</h3><div class="tablewrap"><table id="swayTable"></table></div></div>
       <div><h3>重心動揺の軌跡と95%信頼楕円（上＝前方、右＝右側）</h3><canvas id="swayPlot"></canvas></div>
@@ -203,10 +216,13 @@
     <ul class="note">
       <li>メッシュは InstantHMR（medium、研究用・非商用ライセンス）で1フレームずつ推定し、立ち座り解析アプリと同じエンジンを使います。</li>
       <li>座標系は「安静立位」の区間で決めます。上方向＝足首中央→肩中央の平均、前方＝骨盤の向き、原点＝足部中央の床面。関節角は毎フレームの骨盤の向きで決まる矢状面への投影角です（運搬で向きを変えても矢状面を保ちます）。</li>
-      <li>体幹前傾角＝L5/S1→肩中央の線の鉛直からの角度。股関節屈曲＝体幹（股関節中心→肩中央）と大腿の相対角。膝関節屈曲＝大腿と下腿の相対角。</li>
-      <li>L5/S1 モーメントはトップダウン法：頭部、L5/S1 より上の体幹、両上肢（de Leva 1996 の質量比）と、保持区間の箱（両手の中央に作用）について Σ(r−r<sub>L5/S1</sub>)×m(a−g)。セグメントの角運動量は無視しています。伸展モーメントが正です。</li>
+      <li>体幹前傾角＝L5/S1→肩中央の線の鉛直からの角度。膝関節屈曲＝大腿と下腿の相対角。</li>
+      <li>体幹の分節：体モデル（MHR）の骨格の背骨の関節を使います。骨盤＝骨盤→最下位の背骨関節（L5/S1付近）、腰椎部＝L5/S1付近→胸腰移行部付近、胸椎部＝胸腰移行部付近→頸部（C7付近）。骨盤前傾、腰椎屈曲（骨盤に対する腰椎部）、胸椎屈曲（腰椎部に対する胸椎部）、股関節屈曲（骨盤に対する大腿）は、いずれも安静立位を 0° とした変化量です。背中はカメラに映らないため、腰椎と胸椎への曲がりの配分はモデルが学習した典型的な動きの影響を受けます。傾向として見てください。</li>
+      <li>背骨の関節を出力するモデル（mhr-body-skel.onnx）を読み込めない場合は、体幹を1つの剛体として扱い、股関節屈曲は体幹（股関節中心→肩中央）と大腿の相対角になります。</li>
+      <li>L5/S1 モーメントはトップダウン法：頭部、L5/S1 より上の体幹（背骨の関節があるときは中部体幹と上部体幹の2つに分け、それぞれ背骨に沿って配置）、両上肢（de Leva 1996 の質量比）と、保持区間の箱（両手の中央に作用）について Σ(r−r<sub>L5/S1</sub>)×m(a−g)。セグメントの角運動量は無視しています。伸展モーメントが正です。</li>
       <li>時系列は2次バターワース（往復、ゼロ位相）で平滑化します。カメラからの距離の推定は姿勢より大きく揺れるため、体の位置は姿勢とは別に低めの周波数（既定 2 Hz）で平滑化しています。</li>
-      <li>L5/S1 は股関節中心と肩中心を結ぶ線上の位置（既定 0.18）で近似しています。後方へのずれは考慮していません。</li>
+      <li>単眼カメラでは体の大きさとカメラからの距離を区別できません。身長を入れると、安静立位でのメッシュの身長（足底〜頭頂）が入力値に合うように、すべての位置を同じ倍率で補正します（映像上の見え方は変わらず、距離・重心移動・重心動揺・モーメントの腕の長さが補正されます）。</li>
+      <li>L5/S1 は骨格の最下位の背骨関節を使います。骨格がない場合は、股関節中心と肩中心を結ぶ線上の位置（既定 0.18）で近似します。</li>
       <li>重心は推定メッシュの体積重心（密度一様）です。単眼カメラのためカメラからの距離（奥行き）の誤差が大きく、重心軌跡には数cmの揺れが入ります。</li>
       <li>重心動揺は、重心を同じメッシュの足首中央に対する位置で計算し、この距離の誤差を打ち消しています（安静立位では足は動かないため）。それでも数mm単位の推定ノイズを含むので、条件間の比較に使い、絶対値の解釈には注意してください。</li>
     </ul>
@@ -214,10 +230,10 @@
 </main>
 
 <script type="module">
-  import { StsMeshEstimator, DEFAULT_MODEL_BASE } from "../stsMeshEstimator.js?v=20261126_12";
-  import { TASKS, K, analyzeLift, phasesOf } from "./liftAnalysis.js?v=20261204_1";
-  import { LiftViewer } from "./liftViewer.js?v=20261204_1";
-  import { TimePlot, drawSway } from "./liftPlot.js?v=20261204_1";
+  import { StsMeshEstimator, DEFAULT_MODEL_BASE } from "../stsMeshEstimator.js?v=20261204_2";
+  import { TASKS, K, SPINE_JOINTS, analyzeLift, phasesOf, estimateStature } from "./liftAnalysis.js?v=20261204_2";
+  import { LiftViewer } from "./liftViewer.js?v=20261204_2";
+  import { TimePlot, drawSway } from "./liftPlot.js?v=20261204_2";
 
   const $ = (id) => document.getElementById(id);
   const front = $("front"), side = $("side"), overlay = $("overlay");
@@ -342,15 +358,31 @@
     updateClock();
   });
 
+  // Time when no front video is loaded (a saved project opened on its own): the 3D view and graphs still follow it.
+  let virtualT = 0;
+  const curTime = () => (front.duration ? front.currentTime : virtualT);
+  /** Range covered by the 3D slider: the estimated frames, else the whole video. */
+  function range3d() {
+    if (result) return [result.frames[0].t, result.frames[result.frames.length - 1].t];
+    return [0, front.duration || 1];
+  }
   function seekTo(t) {
-    if (!front.duration) return;
+    if (!front.duration) {
+      if (!result) return;
+      const [a, b] = range3d();
+      virtualT = Math.max(a, Math.min(b, t));
+      onTime();
+      return;
+    }
     front.currentTime = Math.max(0, Math.min(front.duration, t));
     syncSide(true);
     onTime();
   }
+  $("seek3d").oninput = () => { const [a, b] = range3d(); seekTo(a + $("seek3d").value * (b - a)); };
+  $("play3d").onclick = () => togglePlay();
   $("seek").oninput = () => { if (front.duration) seekTo($("seek").value * front.duration); };
-  document.querySelectorAll("[data-step]").forEach((b) => b.onclick = () => seekTo(front.currentTime + Number(b.dataset.step)));
-  document.querySelectorAll("[data-frame]").forEach((b) => b.onclick = () => seekTo(front.currentTime + Number(b.dataset.frame) / (num("stepFps") || 30)));
+  document.querySelectorAll("[data-step]").forEach((b) => b.onclick = () => seekTo(curTime() + Number(b.dataset.step)));
+  document.querySelectorAll("[data-frame]").forEach((b) => b.onclick = () => seekTo(curTime() + Number(b.dataset.frame) / (num("stepFps") || 30)));
   $("rate").onchange = () => { front.playbackRate = side.playbackRate = Number($("rate").value); };
 
   function togglePlay() {
@@ -365,8 +397,8 @@
     }
   }
   $("playBtn").onclick = togglePlay;
-  front.addEventListener("play", () => $("playBtn").textContent = "❚❚ 停止");
-  front.addEventListener("pause", () => { $("playBtn").textContent = "▶ 再生"; side.pause(); });
+  front.addEventListener("play", () => { $("playBtn").textContent = $("play3d").textContent = "❚❚ 停止"; });
+  front.addEventListener("pause", () => { $("playBtn").textContent = $("play3d").textContent = "▶ 再生"; side.pause(); });
   front.addEventListener("seeked", onTime);
   front.addEventListener("loadedmetadata", onTime);
 
@@ -382,7 +414,7 @@
     else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
       e.preventDefault();
       const dir = e.key === "ArrowLeft" ? -1 : 1;
-      seekTo(front.currentTime + (e.shiftKey ? dir : dir / (num("stepFps") || 30)));
+      seekTo(curTime() + (e.shiftKey ? dir : dir / (num("stepFps") || 30)));
     } else if (/^[1-6]$/.test(e.key)) {
       const d = eventDefs()[Number(e.key) - 1];
       if (d) setEvent(d.key, front.currentTime);
@@ -404,8 +436,11 @@
   }
 
   function onTime() {
-    const t = front.currentTime;
+    const t = curTime();
     if (front.duration) $("seek").value = t / front.duration;
+    const [a, b] = range3d();
+    $("seek3d").value = b > a ? Math.max(0, Math.min(1, (t - a) / (b - a))) : 0;
+    $("clock3d").textContent = `${fix(t)} s`;
     updateClock();
     for (const p of plots) p.setCursor(t);
     drawOverlay(t);
@@ -462,6 +497,10 @@
       ["手とL5/S1の水平距離", `${fix(f.gripDistH * 100, 0)} cm`],
       ["重心の高さ", `${fix(f.com[1], 3)} m`],
     ];
+    if (result.hasSpine) {
+      items.push(["骨盤前傾（立位から）", fix(f.pelvicTilt, 0) + "°"], ["腰椎屈曲（立位から）", fix(f.lumbarFlex, 0) + "°"], ["胸椎屈曲（立位から）", fix(f.thoracicFlex, 0) + "°"]);
+      if (f.share) items.push(["寄与率 股/腰椎/胸椎", `${fix(f.share.hip, 0)} / ${fix(f.share.lumbar, 0)} / ${fix(f.share.thoracic, 0)} %`]);
+    }
     $("readout").innerHTML = items.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join("");
     const ph = result.phases.find((p) => Number.isFinite(p.t0) && Number.isFinite(p.t1) && f.t >= p.t0 && f.t < p.t1);
     $("phaseNow").textContent = `${fix(f.t)} s　${ph ? "相：" + ph.label : ""}${f.holding ? "　箱を保持中" : ""}${f.ok ? "" : "　（このフレームは推定に失敗、前後から補間）"}`;
@@ -489,6 +528,7 @@
       if (!estimator) {
         estimator = new StsMeshEstimator({
           modelBaseUrl: params.get("model") || DEFAULT_MODEL_BASE,
+          bodyFile: "mhr-body-skel.onnx",
           onProgress: (p) => {
             if (p.stage === "download" && p.total > 0) prog(p.loaded / p.total, `モデルを読み込み中… ${Math.round(p.loaded / p.total * 100)}%（初回のみ）`);
             else if (p.stage === "session") prog(1, "推論エンジンを準備中…");
@@ -530,6 +570,10 @@
           for (let k = 0; k < 70; k++) for (let a = 0; a < 3; a++) J[k * 3 + a] = r.joints3d[k * 3 + a] + r.camTrans[a];
           s.J = J;
           s.trans = r.camTrans.slice(0, 3);
+          if (r.skeleton) {
+            s.S = new Float32Array(SPINE_JOINTS.length * 3);
+            SPINE_JOINTS.forEach((j, k) => { for (let a = 0; a < 3; a++) s.S[k * 3 + a] = r.skeleton[j * 3 + a] + r.camTrans[a]; });
+          }
           if (r.meshCom) {
             const hip = [0, 1, 2].map((a) => (r.joints3d[27 + a] + r.joints3d[30 + a]) / 2);
             const w = r.meshCom.world;
@@ -537,6 +581,15 @@
             volumes.push(r.meshCom.volumeM3);
           }
           s.ok = !!s.com;
+          // Standing height of this mesh: extent of the vertices along the ankle -> shoulder axis
+          const jj = r.joints3d, ax = [0, 1, 2].map((a) => (jj[15 + a] + jj[18 + a]) / 2 - (jj[39 + a] + jj[42 + a]) / 2);
+          const al = Math.hypot(...ax) || 1;
+          let lo = Infinity, hi = -Infinity;
+          for (let k = 0; k < r.vertices.length; k += 3) {
+            const d = (r.vertices[k] * ax[0] + r.vertices[k + 1] * ax[1] + r.vertices[k + 2] * ax[2]) / al;
+            if (d < lo) lo = d; if (d > hi) hi = d;
+          }
+          s.stature = Math.round((hi - lo) * 1e4) / 1e4;
           focal = r.focalPx;
           if (keepMesh) {
             mesh = new Int16Array(r.vertices.length);
@@ -579,11 +632,19 @@
   };
 
   // ---------- analysis ----------
+  /** Height scale (true / mesh), as analyzeLift applies it. */
+  function heightScale() {
+    const h = num("height");
+    if (!h || !est) return 1;
+    const st = estimateStature(est.samples, est.samples.map((s) => s.t), events);
+    return st ? h / 100 / st : 1;
+  }
+
   function bodyMass() {
     const m = num("bodyMass");
     if (m) return { value: m, estimated: false };
     const vol = est?.meta?.volumeM3;
-    return vol ? { value: Math.round(vol * 1000 * 10) / 10, estimated: true } : { value: 60, estimated: true };
+    return vol ? { value: Math.round(vol * heightScale() ** 3 * 1000 * 10) / 10, estimated: true } : { value: 60, estimated: true };
   }
 
   function recompute() {
@@ -592,7 +653,7 @@
     try {
       result = analyzeLift(est.samples, {
         fs: est.meta.fs, cutoffHz: num("cutoff") || 6, transCutoffHz: num("transCutoff") || 2, task, events,
-        bodyMassKg: bm.value, boxMassKg: num("boxMass") || 0,
+        heightM: (num("height") || 0) / 100, bodyMassKg: bm.value, boxMassKg: num("boxMass") || 0,
         boxFrom: events[$("boxFrom").value], boxTo: events[$("boxTo").value],
         sex: $("sex").value, l5Ratio: num("l5Ratio") ?? 0.18,
       });
@@ -603,7 +664,7 @@
     }
     renderResults();
   }
-  for (const id of ["bodyMass", "boxMass", "sex", "boxFrom", "boxTo", "cutoff", "transCutoff", "l5Ratio"]) $(id).addEventListener("change", recompute);
+  for (const id of ["height", "bodyMass", "boxMass", "sex", "boxFrom", "boxTo", "cutoff", "transCutoff", "l5Ratio"]) $(id).addEventListener("change", recompute);
 
   // ---------- rendering ----------
   const viewer = new LiftViewer($("viewer"));
@@ -617,7 +678,9 @@
   const plotJoints = new TimePlot($("plotJoints"), { onSeek });
   const plotMoment = new TimePlot($("plotMoment"), { onSeek });
   const plotCom = new TimePlot($("plotCom"), { onSeek });
-  const plots = [plotTrunk, plotJoints, plotMoment, plotCom];
+  const plotSpine = new TimePlot($("plotSpine"), { onSeek });
+  const plotShare = new TimePlot($("plotShare"), { onSeek });
+  const plots = [plotTrunk, plotJoints, plotMoment, plotCom, plotSpine, plotShare];
   const C = { blue: "#3b82f6", orange: "#f97316", green: "#16a34a", purple: "#8b5cf6", red: "#ef4444", gray: "#64748b" };
 
   function refreshAll() {
@@ -643,7 +706,7 @@
       viewer.setResult(null);
       return;
     }
-    if (viewer.mesh) viewer.mesh.trans = r.smoothedTrans;
+    if (viewer.mesh) { viewer.mesh.trans = r.smoothedTrans; viewer.mesh.scale = r.scale; }
     viewer.setResult(r);
     const T = r.frames.map((f) => f.t);
     const col = (k) => r.frames.map((f) => f[k]);
@@ -662,19 +725,39 @@
       { label: "側屈", color: C.green, values: col("mLat") },
       { label: "回旋", color: C.purple, values: col("mTwist") },
     ]);
+    if (r.hasSpine) {
+      plotSpine.setData(T, [
+        { label: "上体傾き", color: C.gray, values: col("upperTrunkIncl"), dash: [4, 3] },
+        { label: "骨盤", color: C.green, values: col("pelvicTilt") },
+        { label: "股(平均)", color: C.blue, values: r.frames.map((f) => (f.hipFlexL + f.hipFlexR) / 2) },
+        { label: "腰椎", color: C.red, values: col("lumbarFlex") },
+        { label: "胸椎", color: C.purple, values: col("thoracicFlex") },
+      ]);
+      const sh = (k) => r.frames.map((f) => (f.share ? f.share[k] : NaN));
+      plotShare.setData(T, [
+        { label: "大腿", color: C.gray, values: sh("thigh") },
+        { label: "股関節", color: C.blue, values: sh("hip") },
+        { label: "腰椎", color: C.red, values: sh("lumbar") },
+        { label: "胸椎", color: C.purple, values: sh("thoracic") },
+      ]);
+    } else {
+      plotSpine.setData([], []); plotShare.setData([], []);
+    }
     plotCom.setData(T, [
       { label: "前後(前+)", color: C.blue, values: r.frames.map((f) => f.com[0]) },
       { label: "左右(右+)", color: C.orange, values: r.frames.map((f) => f.com[2]) },
       { label: "上下", color: C.green, values: r.frames.map((f) => f.com[1]) },
     ]);
-    for (const p of plots) p.setCursor(front.currentTime);
+    for (const p of plots) p.setCursor(curTime());
 
     const s = r.settings;
     const warn = [];
+    if (!r.hasSpine) warn.push("背骨の関節を出力するモデル（mhr-body-skel.onnx）での推定ではないため、体幹は剛体として計算しています。");
     if (r.validRatio < 0.95) warn.push(`推定に失敗したフレームが ${Math.round((1 - r.validRatio) * 100)}% あり、補間しています。`);
     if (!Number.isFinite(events.rest) || !Number.isFinite(events.flexStart)) warn.push("「安静立位」と「前屈開始」が未設定のため、座標系は最初の0.5秒で決めています。");
     if (s.boxMassKg > 0 && !(Number.isFinite(s.boxFrom) && Number.isFinite(s.boxTo))) warn.push("箱を持つ区間のイベントが未設定のため、箱の重さは計算に入っていません。");
-    $("qualityNote").innerHTML = `体重 ${fix(s.bodyMassKg, 1)} kg${r.bodyMassEstimated ? "（メッシュ体積から推定）" : ""}　` +
+    const statTxt = r.statureM ? `メッシュの立位身長 ${fix(r.statureM * 100, 1)} cm` + (s.heightM ? ` → 入力身長 ${fix(s.heightM * 100, 1)} cm に合わせ縮尺 ×${fix(r.scale, 3)}` : "（身長を入れると縮尺を補正）") : "";
+    $("qualityNote").innerHTML = `体重 ${fix(s.bodyMassKg, 1)} kg${r.bodyMassEstimated ? "（メッシュ体積から推定）" : ""}　${statTxt}　` +
       warn.map((w) => `<span class="warn">${w}</span>`).join(" ");
 
     const pr = (v, d = 1) => (v === null || v === undefined || !Number.isFinite(v) ? "—" : v.toFixed(d));
@@ -690,6 +773,14 @@
       (mk.length ? mk.map((m) => `<tr><td>${m.label}</td><td>${fix(m.t)}</td><td>${pr(m.trunkFlex)}</td><td>${pr(m.hipFlexL, 0)} / ${pr(m.hipFlexR, 0)}</td>
         <td>${pr(m.kneeFlexL, 0)} / ${pr(m.kneeFlexR, 0)}</td><td>${pr(m.mExt, 0)}</td><td>${pr(m.comY, 3)}</td><td>${pr(m.gripDistH * 100, 0)}</td></tr>`).join("")
         : `<tr><td colspan="8" class="note">イベントを設定すると表示されます</td></tr>`);
+    $("spineTable").innerHTML = !r.hasSpine
+      ? `<tr><td class="note">背骨の関節を出力するモデル（mhr-body-skel.onnx）で推定した結果がないため表示できません。</td></tr>`
+      : `<tr><th>イベント</th><th>上部体幹の傾き (°)</th><th>骨盤前傾 (°)</th><th>大腿 (°)</th><th>股関節 (°)</th><th>腰椎 (°)</th><th>胸椎 (°)</th><th>寄与率 大腿/股/腰椎/胸椎 (%)</th></tr>` +
+        (mk.length ? mk.map((m) => `<tr><td>${m.label}</td><td>${pr(m.upperTrunkIncl)}</td><td>${pr(m.pelvicTilt)}</td><td>${pr(m.contrib?.thigh)}</td><td>${pr(m.contrib?.hip)}</td>
+          <td>${pr(m.contrib?.lumbar)}</td><td>${pr(m.contrib?.thoracic)}</td>
+          <td>${m.share ? `${pr(m.share.thigh, 0)} / ${pr(m.share.hip, 0)} / ${pr(m.share.lumbar, 0)} / ${pr(m.share.thoracic, 0)}` : "—"}</td></tr>`).join("")
+          : `<tr><td colspan="8" class="note">イベントを設定すると表示されます</td></tr>`) +
+        rows.map((p) => `<tr><td class="note">${p.label}（最大）</td><td></td><td>${pr(p.maxPelvicTilt)}</td><td></td><td>${pr(Math.max(p.maxHipFlexL ?? NaN, p.maxHipFlexR ?? NaN))}</td><td>${pr(p.maxLumbarFlex)}</td><td>${pr(p.maxThoracicFlex)}</td><td></td></tr>`).join("");
     const sw = r.sway;
     $("swayTable").innerHTML = sw ? `<tr><th>項目</th><th>値</th></tr>
       <tr><td>区間</td><td>${fix(r.quietRange[0], 2)}–${fix(r.quietRange[1], 2)} s（${fix(sw.duration, 2)} s）</td></tr>
@@ -713,6 +804,7 @@
     L.push(["前面動画", est.meta.source].map(q).join(","));
     L.push(["側面動画", $("sideFile").files[0]?.name || ""].map(q).join(","));
     L.push(["側面−前面 時刻差 (s)", offset].join(","));
+    L.push([q("身長 (cm)"), s.heightM ? fix(s.heightM * 100, 1) : "", q("メッシュ立位身長 (cm)"), r.statureM ? fix(r.statureM * 100, 1) : "", q("縮尺補正係数"), fix(r.scale, 4)].join(","));
     L.push([q("体重 (kg)"), fix(s.bodyMassKg, 1), q(r.bodyMassEstimated ? "メッシュ体積から推定" : "入力値")].join(","));
     L.push([q("箱の重さ (kg)"), s.boxMassKg].join(","));
     L.push([q("性別"), q(s.sex === "female" ? "女性" : "男性")].join(","));
@@ -721,10 +813,22 @@
     L.push(q("イベント") + "," + q("前面 時刻 (s)") + "," + q("側面 時刻 (s)"));
     for (const e of eventDefs()) L.push([q(e.label), fix(events[e.key]), Number.isFinite(events[e.key]) ? fix(events[e.key] + offset) : ""].join(","));
     L.push("");
-    L.push(["相", "所要時間_s", "最大体幹前傾_deg", "最大股屈曲L_deg", "最大股屈曲R_deg", "最大膝屈曲L_deg", "最大膝屈曲R_deg",
+    L.push([q("体幹モデル"), q(r.hasSpine ? "分節（骨格の背骨関節）。股屈曲＝骨盤に対する大腿、立位からの変化" : "剛体。股屈曲＝体幹と大腿の相対角")].join(","));
+    L.push("");
+    if (r.hasSpine) {
+      L.push(["イベント", "上部体幹傾き変化_deg", "骨盤前傾_deg", "寄与_大腿_deg", "寄与_股関節_deg", "寄与_腰椎_deg", "寄与_胸椎_deg", "寄与率_大腿_%", "寄与率_股関節_%", "寄与率_腰椎_%", "寄与率_胸椎_%"].map(q).join(","));
+      for (const e of eventDefs()) {
+        const m = r.markers[e.key];
+        if (!m) continue;
+        L.push([q(m.label), fix(m.upperTrunkIncl, 2), fix(m.pelvicTilt, 2), fix(m.contrib?.thigh, 2), fix(m.contrib?.hip, 2), fix(m.contrib?.lumbar, 2), fix(m.contrib?.thoracic, 2),
+          fix(m.share?.thigh, 1), fix(m.share?.hip, 1), fix(m.share?.lumbar, 1), fix(m.share?.thoracic, 1)].join(","));
+      }
+      L.push("");
+    }
+    L.push(["相", "所要時間_s", "最大体幹前傾_deg", "最大股屈曲L_deg", "最大股屈曲R_deg", "最大膝屈曲L_deg", "最大膝屈曲R_deg", "最大骨盤前傾_deg", "最大腰椎屈曲_deg", "最大胸椎屈曲_deg",
       "最大L5S1伸展_Nm", "最大L5S1伸展_Nm_per_kg", "最大L5S1側屈_abs_Nm", "最大L5S1回旋_abs_Nm", "重心移動前後_m", "重心移動左右_m", "重心移動上下_m"].map(q).join(","));
     for (const p of [...r.phases, { label: "全体", ...r.whole }]) {
-      L.push([q(p.label), fix(p.duration), fix(p.maxTrunkFlex, 2), fix(p.maxHipFlexL, 2), fix(p.maxHipFlexR, 2), fix(p.maxKneeFlexL, 2), fix(p.maxKneeFlexR, 2),
+      L.push([q(p.label), fix(p.duration), fix(p.maxTrunkFlex, 2), fix(p.maxHipFlexL, 2), fix(p.maxHipFlexR, 2), fix(p.maxKneeFlexL, 2), fix(p.maxKneeFlexR, 2), fix(p.maxPelvicTilt, 2), fix(p.maxLumbarFlex, 2), fix(p.maxThoracicFlex, 2),
         fix(p.peakMExt, 2), fix(p.peakMExtPerKg, 3), fix(p.peakMLatAbs, 2), fix(p.peakMTwistAbs, 2), fix(p.comRangeAP, 4), fix(p.comRangeML, 4), fix(p.comRangeV, 4)].join(","));
     }
     L.push("");
@@ -739,13 +843,18 @@
     L.push(["前面時刻_s", "側面時刻_s", "相", "推定成功", "体幹前傾_deg", "体幹側屈_deg", "股屈曲L_deg", "股屈曲R_deg", "膝屈曲L_deg", "膝屈曲R_deg",
       "下腿前傾L_deg", "下腿前傾R_deg", "重心前後_m", "重心上下_m", "重心左右_m", "重心速度前後_m_s", "重心速度上下_m_s", "重心速度左右_m_s",
       "重心−足首中央前後_m", "重心−足首中央左右_m", "L5S1前後_m", "L5S1上下_m", "L5S1左右_m", "手中央前後_m", "手中央上下_m", "手中央左右_m", "手L5S1水平距離_m",
-      "L5S1伸展_Nm", "L5S1側屈_Nm", "L5S1回旋_Nm", "L5S1伸展_Nm_per_kg", "箱保持"].map(q).join(","));
+      "L5S1伸展_Nm", "L5S1側屈_Nm", "L5S1回旋_Nm", "L5S1伸展_Nm_per_kg", "箱保持",
+      "骨盤前傾_deg", "腰椎屈曲_deg", "胸椎屈曲_deg", "上部体幹傾き変化_deg", "寄与_大腿_deg", "寄与_股関節_deg", "寄与_腰椎_deg", "寄与_胸椎_deg",
+      "寄与率_大腿_%", "寄与率_股関節_%", "寄与率_腰椎_%", "寄与率_胸椎_%"].map(q).join(","));
     for (const f of r.frames) {
       const p = ph.find((p) => Number.isFinite(p.t0) && Number.isFinite(p.t1) && f.t >= p.t0 && f.t < p.t1);
       L.push([fix(f.t), fix(f.t + offset), q(p ? p.label : ""), f.ok ? 1 : 0, fix(f.trunkFlex, 2), fix(f.trunkLat, 2), fix(f.hipFlexL, 2), fix(f.hipFlexR, 2),
         fix(f.kneeFlexL, 2), fix(f.kneeFlexR, 2), fix(f.shankL, 2), fix(f.shankR, 2),
         ...f.com.map((v) => fix(v, 4)), ...f.comVel.map((v) => fix(v, 4)), fix(f.comRel[0], 4), fix(f.comRel[2], 4), ...f.l5.map((v) => fix(v, 4)), ...f.grip.map((v) => fix(v, 4)), fix(f.gripDistH, 4),
-        fix(f.mExt, 2), fix(f.mLat, 2), fix(f.mTwist, 2), fix(f.mExt / s.bodyMassKg, 4), f.holding ? 1 : 0].join(","));
+        fix(f.mExt, 2), fix(f.mLat, 2), fix(f.mTwist, 2), fix(f.mExt / s.bodyMassKg, 4), f.holding ? 1 : 0,
+        fix(f.pelvicTilt, 2), fix(f.lumbarFlex, 2), fix(f.thoracicFlex, 2), fix(f.upperTrunkIncl, 2),
+        fix(f.contrib?.thigh, 2), fix(f.contrib?.hip, 2), fix(f.contrib?.lumbar, 2), fix(f.contrib?.thoracic, 2),
+        fix(f.share?.thigh, 1), fix(f.share?.hip, 1), fix(f.share?.lumbar, 1), fix(f.share?.thoracic, 1)].join(","));
     }
     const base = (est.meta.source || "lift").replace(/\.[^.]+$/, "");
     download(new Blob(["﻿" + L.join("\r\n")], { type: "text/csv;charset=utf-8" }), `${base}_lift_analysis.csv`);
@@ -761,13 +870,13 @@
   $("saveProject").onclick = () => {
     const p = {
       app: "lift3d", version: 1, task, events, offset,
-      settings: { bodyMass: num("bodyMass"), sex: $("sex").value, boxMass: num("boxMass"), boxFrom: $("boxFrom").value, boxTo: $("boxTo").value,
+      settings: { height: num("height"), bodyMass: num("bodyMass"), sex: $("sex").value, boxMass: num("boxMass"), boxFrom: $("boxFrom").value, boxTo: $("boxTo").value,
                   anaFps: $("anaFps").value, cutoff: num("cutoff"), transCutoff: num("transCutoff"), l5Ratio: num("l5Ratio") },
       sources: { front: $("frontFile").files[0]?.name || est?.meta?.source || "", side: $("sideFile").files[0]?.name || "" },
       estimate: est ? {
         meta: est.meta,
         samples: est.samples.map((s) => ({ t: s.t, ok: s.ok, J: s.J ? Array.from(s.J, (v) => Math.round(v * 1e5) / 1e5) : null,
-          com: s.com && s.com.map((v) => Math.round(v * 1e5) / 1e5), trans: s.trans && s.trans.map((v) => Math.round(v * 1e5) / 1e5) })),
+          stature: s.stature, S: s.S ? Array.from(s.S, (v) => Math.round(v * 1e5) / 1e5) : null, com: s.com && s.com.map((v) => Math.round(v * 1e5) / 1e5), trans: s.trans && s.trans.map((v) => Math.round(v * 1e5) / 1e5) })),
       } : null,
     };
     const base = (p.sources.front || "lift").replace(/\.[^.]+$/, "");
@@ -787,6 +896,7 @@
       for (const d of eventDefs()) if (Number.isFinite(p.events?.[d.key])) events[d.key] = p.events[d.key];
       offset = Number(p.offset) || 0; $("offset").value = offset;
       const st = p.settings || {};
+      if (st.height) $("height").value = st.height;
       if (st.bodyMass) $("bodyMass").value = st.bodyMass;
       if (st.sex) $("sex").value = st.sex;
       if (st.boxMass !== null && st.boxMass !== undefined) $("boxMass").value = st.boxMass;
@@ -798,7 +908,7 @@
       if (Number.isFinite(st.l5Ratio)) $("l5Ratio").value = st.l5Ratio;
       if (p.estimate) {
         est = { meta: p.estimate.meta, faces: null, meshes: p.estimate.samples.map(() => null),
-                samples: p.estimate.samples.map((s) => ({ ...s, J: s.J ? Float32Array.from(s.J) : null })) };
+                samples: p.estimate.samples.map((s) => ({ ...s, J: s.J ? Float32Array.from(s.J) : null, S: s.S ? Float32Array.from(s.S) : null })) };
       }
       renderEventTable();
       refreshAll();

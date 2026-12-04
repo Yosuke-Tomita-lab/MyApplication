@@ -9,9 +9,14 @@
  * forward from the hip line), so they stay sagittal when the subject turns to walk away with the box.
  *
  * Methods (see README for references and limits):
+ *   - optional height scaling: every camera-space position x (subject height / mesh standing height)
  *   - gaps filled linearly, then a zero-lag 2nd-order Butterworth low-pass (filtfilt) on every coordinate
  *   - angles are projected onto the pelvis sagittal plane (2D-style, as in most lifting studies)
- *   - L5/S1 on the hip-centre -> shoulder-centre line (ratio, default 0.18 from the anthropometric heights)
+ *   - L5/S1 = the MHR skeleton's lowest spine joint when the body model outputs the skeleton (mhr-body-skel.onnx);
+ *     otherwise on the hip-centre -> shoulder-centre line (ratio, default 0.18 from the anthropometric heights)
+ *   - segmented trunk (skeleton available): pelvic tilt, lumbar flexion (lumbar segment on pelvis) and thoracic
+ *     flexion (thoracic on lumbar) relative to quiet standing; hip flexion = femur on pelvis; each part's share of the
+ *     upper-trunk inclination; mid and upper trunk as two segments in the L5/S1 moment
  *   - top-down L5/S1 moment: head, trunk above L5/S1, both arms (de Leva 1996 masses), plus the box at the hands
  *     during the holding window; M = sum (r_i - r_L5S1) x m_i (a_i - g). Segment angular momentum is ignored.
  *   - whole-body CoM = volume centroid of the mesh (uniform density). Sway during quiet standing uses the CoM
@@ -82,6 +87,14 @@ const TRUNK_ABOVE_L5_COM = 0.6;
 /** Hand CoM beyond the wrist, as a fraction of the elbow -> wrist length. */
 const HAND_COM_BEYOND_WRIST = 0.25;
 const G = 9.81;
+
+/** MHR skeleton joints used for the spine (index into the 127-joint skeleton), in the order stored per sample. */
+export const SPINE_JOINTS = [1, 34, 35, 36, 37, 110];   // pelvis, spine0 (~L5/S1), spine1 (~L3), spine2 (~T11/T12), spine3, neck (~C7)
+const SP = { pelvis: 0, s0: 1, s1: 2, s2: 3, s3: 4, neck: 5 };
+/** de Leva mid trunk (xiphoid -> omphalion) CoM: 45.02% from xiphoid; upper trunk (suprasternale -> xiphoid): 50.66%. */
+const MPT_COM_FROM_TOP = 0.4502, UPT_COM_FROM_TOP = 0.5066;
+/** Shares of the trunk inclination are given once the upper trunk has inclined at least this much (deg). */
+const MIN_INCLINATION_FOR_SHARE = 30;
 
 // ---------- small vector helpers ----------
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -164,12 +177,25 @@ function rangeIdx(times, t0, t1) {
  *   uniformly spaced in time (front video time, s); J = 70x3 camera coordinates, com = mesh CoM (camera coords)
  * @param {object} o  { fs, cutoffHz, task, events, bodyMassKg, boxMassKg, boxFrom, boxTo, sex, l5Ratio }
  */
-export function analyzeLift(samples, o) {
-  const n = samples.length;
+export function analyzeLift(rawSamples, o) {
+  const n = rawSamples.length;
   if (n < 3) throw new Error("解析できるフレームが足りません");
   const fs = o.fs, dt = 1 / fs;
-  const times = samples.map((s) => s.t);
+  const times = rawSamples.map((s) => s.t);
   const events = o.events || {};
+
+  // 0. Scale from the subject's height. A single camera sees size and distance only as a ratio: a person 10% taller
+  // and 10% farther away looks the same. Scaling every camera-space position by (true height / mesh height while
+  // standing quietly) keeps the image identical and fixes distances, CoM displacement, sway and moment arms.
+  const stature = estimateStature(rawSamples, times, events);
+  const scale = o.heightM > 0 && stature ? o.heightM / stature : 1;
+  const samples = scale === 1 ? rawSamples : rawSamples.map((s) => ({
+    ...s,
+    J: s.J ? Float32Array.from(s.J, (v) => v * scale) : null,
+    com: s.com ? s.com.map((v) => v * scale) : null,
+    trans: s.trans ? s.trans.map((v) => v * scale) : null,
+    S: s.S ? Float32Array.from(s.S, (v) => v * scale) : null,
+  }));
 
   // 1. gap filling + low-pass on every coordinate
   const nk = 70;
@@ -194,11 +220,16 @@ export function analyzeLift(samples, o) {
     return local.map((v, i) => v + transCols[a][i]);
   });
   const jc = (k, i) => [Jf[k][0][i], Jf[k][1][i], Jf[k][2][i]];
+  // Spine joints (MHR skeleton), when the body model provided them
+  const hasSpine = samples.filter((s) => s.ok && s.S).length >= Math.max(3, 0.5 * samples.filter((s) => s.ok).length);
+  const Sf = hasSpine ? SPINE_JOINTS.map((_, k) => [0, 1, 2].map((a) => {
+    const local = filt(samples.map((s) => (s.ok && s.S ? s.S[k * 3 + a] - tr(s, a) : NaN)));
+    return local.map((v, i) => v + transCols[a][i]);
+  })) : null;
   const validCount = samples.filter((s) => s.ok).length;
 
   // 2. world frame from quiet standing
-  let qs = Number.isFinite(events.rest) ? events.rest : times[0];
-  let qe = Number.isFinite(events.flexStart) ? events.flexStart : qs + 0.5;
+  const [qs, qe] = quietWindow(times, events);
   let qr = rangeIdx(times, qs, qe);
   if (!qr || qr[1] - qr[0] < 2) qr = [0, Math.min(n - 1, Math.max(2, Math.round(fs * 0.5)))];
   let upSum = [0, 0, 0], leftSum = [0, 0, 0], ankSum = [0, 0, 0], cnt = 0;
@@ -235,6 +266,7 @@ export function analyzeLift(samples, o) {
     com[i] = toWorld(c);
     comRel[i] = rotate(sub(c, mid(jc(K.lAnk, i), jc(K.rAnk, i))));
   }
+  const SW = hasSpine ? times.map((_, i) => Sf.map((col) => toWorld([col[0][i], col[1][i], col[2][i]]))) : null;
 
   // 4. per-frame heading frame and sagittal angles
   const Y = [0, 1, 0];
@@ -259,10 +291,15 @@ export function analyzeLift(samples, o) {
   for (let i = 0; i < n; i++) {
     const w = W[i];
     const hipC = mid(w[K.lHip], w[K.rHip]), shoC = mid(w[K.lSho], w[K.rSho]);
-    const L5 = lerp(hipC, shoC, l5Ratio);
+    const L5 = hasSpine ? SW[i][SP.s0] : lerp(hipC, shoC, l5Ratio);
     l5.push(L5);
     segPos.head.push(mid(w[K.lEar], w[K.rEar]));
     segPos.trunk.push(lerp(L5, shoC, TRUNK_ABOVE_L5_COM));
+    if (hasSpine) {
+      segPos.midTrunkAxis = segPos.midTrunkAxis || []; segPos.upTrunkAxis = segPos.upTrunkAxis || [];
+      segPos.midTrunkAxis.push(lerp(SW[i][SP.s2], SW[i][SP.s1], MPT_COM_FROM_TOP));
+      segPos.upTrunkAxis.push(lerp(SW[i][SP.neck], SW[i][SP.s2], UPT_COM_FROM_TOP));
+    }
     segPos.uArmL.push(lerp(w[K.lSho], w[K.lElb], S.upperArmCom));
     segPos.uArmR.push(lerp(w[K.rSho], w[K.rElb], S.upperArmCom));
     segPos.fArmL.push(lerp(w[K.lElb], w[K.lWri], S.foreArmCom));
@@ -279,9 +316,31 @@ export function analyzeLift(samples, o) {
     const c = [0, 1, 2].map((a) => deriv(pts.map((p) => p[a]), dt));
     return pts.map((_, i) => [c[0][i], c[1][i], c[2][i]]);
   };
+  // Segmented trunk: the skeleton's spine joints run along the back, so each trunk segment's CoM is moved forward
+  // (perpendicular to the segment, in the pelvis sagittal plane) by the distance that, while standing quietly, puts
+  // it on the hip-centre -> shoulder-centre line used by the rigid model.
+  if (hasSpine) {
+    const normalOf = (a, b, i) => { const ax = unit(sub(b, a)); return unit(cross(ax, cross(heading[i], Y))); };
+    const offsets = {};
+    for (const [name, a, b] of [["midTrunk", SP.s1, SP.s2], ["upTrunk", SP.s2, SP.neck]]) {
+      let sum = 0, c = 0;
+      for (let i = qr[0]; i <= qr[1]; i++) {
+        const w = W[i];
+        const hipC = mid(w[K.lHip], w[K.rHip]), shoC = mid(w[K.lSho], w[K.rSho]);
+        const p = segPos[name + "Axis"][i];
+        const u = unit(sub(shoC, hipC));
+        const onLine = add(hipC, scl(u, dot(sub(p, hipC), u)));
+        sum += dot(sub(onLine, p), normalOf(SW[i][a], SW[i][b], i)); c++;
+      }
+      offsets[name] = c ? sum / c : 0;
+      segPos[name] = segPos[name + "Axis"].map((p, i) => add(p, scl(normalOf(SW[i][a], SW[i][b], i), offsets[name])));
+    }
+    segPos.trunkOffsets = offsets;
+  }
   const bm = o.bodyMassKg;
+  const trunkSegs = hasSpine ? [["midTrunk", S.midTrunk], ["upTrunk", S.upperTrunk]] : [["trunk", S.upperTrunk + S.midTrunk]];
   const segList = [
-    ["head", S.head], ["trunk", S.upperTrunk + S.midTrunk],
+    ["head", S.head], ...trunkSegs,
     ["uArmL", S.upperArm], ["uArmR", S.upperArm], ["fArmL", S.foreArm], ["fArmR", S.foreArm],
     ["handL", S.hand], ["handR", S.hand],
   ];
@@ -304,6 +363,16 @@ export function analyzeLift(samples, o) {
     const thighL = sagAngle(sub(w[K.lHip], w[K.lKnee]), f), thighR = sagAngle(sub(w[K.rHip], w[K.rKnee]), f);
     const shankL = sagAngle(sub(w[K.lKnee], w[K.lAnk]), f), shankR = sagAngle(sub(w[K.rKnee], w[K.rAnk]), f);
     const pelvisTrunk = sagAngle(sub(shoC, hipC), f);
+    // Spine (sagittal angles from vertical, forward +): pelvis = pelvis root -> spine0, lumbar = spine0 -> spine2,
+    // thoracic = spine2 -> neck. Relative angles are made zero at quiet standing below.
+    let spine = null;
+    if (hasSpine) {
+      const sw = SW[i];
+      const pel = sagAngle(sub(sw[SP.s0], sw[SP.pelvis]), f);
+      const lum = sagAngle(sub(sw[SP.s2], sw[SP.s0]), f);
+      const tho = sagAngle(sub(sw[SP.neck], sw[SP.s2]), f);
+      spine = { pel, lum, tho, thigh: (thighL + thighR) / 2, hipPL: pel - thighL, hipPR: pel - thighR, lumRel: lum - pel, thoRel: tho - lum, pts: sw };
+    }
     // Moment about L5/S1 on the upper body
     let M = [0, 0, 0];
     for (const [name, frac] of segList) {
@@ -332,7 +401,34 @@ export function analyzeLift(samples, o) {
       holding,
       heading: f,
       joints: w,
+      spine,
     });
+  }
+
+  // Segmented-trunk angles relative to quiet standing, and each part's share of the upper-trunk inclination:
+  //   d(thoracic segment inclination) = d(thigh) + d(hip: pelvis on femur) + d(lumbar) + d(thoracic), exactly.
+  if (hasSpine) {
+    const base = {};
+    for (const k of ["pel", "lum", "tho", "thigh", "hipPL", "hipPR", "lumRel", "thoRel"]) {
+      let sum = 0, c = 0;
+      for (let i = qr[0]; i <= qr[1]; i++) { sum += frames[i].spine[k]; c++; }
+      base[k] = sum / c;
+    }
+    for (const fr of frames) {
+      const sp = fr.spine;
+      const d = (k) => sp[k] - base[k];
+      const parts = { thigh: d("thigh"), hip: (d("hipPL") + d("hipPR")) / 2, lumbar: d("lumRel"), thoracic: d("thoRel") };
+      const total = d("tho");
+      Object.assign(fr, {
+        pelvicTilt: d("pel"), lumbarFlex: d("lumRel"), thoracicFlex: d("thoRel"),
+        hipFlexL: d("hipPL"), hipFlexR: d("hipPR"),
+        upperTrunkIncl: total, lumbarIncl: sp.lum, thoracicIncl: sp.tho,
+        contrib: parts,
+        share: total >= MIN_INCLINATION_FOR_SHARE ? {
+          thigh: 100 * parts.thigh / total, hip: 100 * parts.hip / total, lumbar: 100 * parts.lumbar / total, thoracic: 100 * parts.thoracic / total,
+        } : null,
+      });
+    }
   }
 
   // 5. sway during quiet standing (mesh CoM, horizontal)
@@ -346,15 +442,35 @@ export function analyzeLift(samples, o) {
     for (let i = 1; i < n; i++) if (Math.abs(times[i] - events[e.key]) < Math.abs(times[best] - events[e.key])) best = i;
     const fr = frames[best];
     markers[e.key] = { label: e.label, t: events[e.key], trunkFlex: fr.trunkFlex, hipFlexL: fr.hipFlexL, hipFlexR: fr.hipFlexR,
-      kneeFlexL: fr.kneeFlexL, kneeFlexR: fr.kneeFlexR, mExt: fr.mExt, comY: fr.com[1], gripDistH: fr.gripDistH };
+      kneeFlexL: fr.kneeFlexL, kneeFlexR: fr.kneeFlexR, mExt: fr.mExt, comY: fr.com[1], gripDistH: fr.gripDistH,
+      pelvicTilt: fr.pelvicTilt, lumbarFlex: fr.lumbarFlex, thoracicFlex: fr.thoracicFlex, upperTrunkIncl: fr.upperTrunkIncl,
+      contrib: fr.contrib, share: fr.share };
   }
   return {
     frames, frame, sway, phases, whole, markers,
     quietRange: [times[qr[0]], times[qr[1]]],
     validRatio: validCount / n,
-    settings: { fs, cutoffHz: o.cutoffHz, transCutoffHz: transFc, bodyMassKg: bm, boxMassKg: boxMass, boxFrom: o.boxFrom, boxTo: o.boxTo, sex, l5Ratio },
+    scale, statureM: stature, hasSpine, trunkOffsets: segPos.trunkOffsets || null,
+    settings: { fs, heightM: o.heightM > 0 ? o.heightM : null, cutoffHz: o.cutoffHz, transCutoffHz: transFc, bodyMassKg: bm, boxMassKg: boxMass, boxFrom: o.boxFrom, boxTo: o.boxTo, sex, l5Ratio },
     smoothedTrans: transCols,
   };
+}
+
+/** Quiet-standing window: 安静立位 -> 前屈開始, else the first 0.5 s. */
+function quietWindow(times, events) {
+  const qs = Number.isFinite(events.rest) ? events.rest : times[0];
+  const qe = Number.isFinite(events.flexStart) ? events.flexStart : qs + 0.5;
+  return [qs, qe];
+}
+
+/** Median standing height of the mesh (sole to top of head, along the body axis) during quiet standing. */
+export function estimateStature(samples, times, events) {
+  const [qs, qe] = quietWindow(times, events);
+  let v = samples.filter((s) => s.ok && s.stature > 0 && s.t >= qs - 1e-9 && s.t <= qe + 1e-9).map((s) => s.stature);
+  if (v.length < 3) v = samples.slice(0, 15).filter((s) => s.ok && s.stature > 0).map((s) => s.stature);
+  if (!v.length) return null;
+  v.sort((a, b) => a - b);
+  return v[Math.floor(v.length / 2)];
 }
 
 function summarizeRange(frames, times, t0, t1, bm) {
@@ -373,6 +489,9 @@ function summarizeRange(frames, times, t0, t1, bm) {
   return {
     duration: t1 - t0,
     maxTrunkFlex: pick("trunkFlex"),
+    maxPelvicTilt: frames[r[0]].spine ? pick("pelvicTilt") : null,
+    maxLumbarFlex: frames[r[0]].spine ? pick("lumbarFlex") : null,
+    maxThoracicFlex: frames[r[0]].spine ? pick("thoracicFlex") : null,
     maxHipFlexL: pick("hipFlexL"), maxHipFlexR: pick("hipFlexR"),
     maxKneeFlexL: pick("kneeFlexL"), maxKneeFlexR: pick("kneeFlexR"),
     peakMExt: peakExt, peakMExtPerKg: peakExt / bm,
