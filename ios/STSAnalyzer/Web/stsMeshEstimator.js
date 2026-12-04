@@ -10,6 +10,8 @@
  *   worldLandmarks MediaPipe Pose index -> {x, y, z, visibility}, metres, hip-centred, y down (MediaPipe convention)
  *   vertices       Float32Array(18439 * 3), metres, body-local frame (same frame as joints3d)
  *   joints3d       Float32Array(70 * 3), metres, body-local frame
+ *   skeleton       Float32Array(127 * 3) or null: the MHR skeleton's joint positions (spine included), body-local,
+ *                  only with a body model that outputs "skeleton_joints" (mhr-body-skel.onnx, see `bodyFile`)
  *   meshCom        whole-body centre of mass of the mesh volume (uniform density):
  *                  {world: {x, y, z} in the worldLandmarks frame, image: {x, y} normalised, volumeM3}
  *
@@ -59,8 +61,13 @@ export const MHR_TO_MEDIAPIPE = {
 };
 
 export class StsMeshEstimator {
-  constructor({ modelBaseUrl = DEFAULT_MODEL_BASE, onProgress = () => {} } = {}) {
+  /**
+   * bodyFile: the MHR body model to load. "mhr-body-skel.onnx" is the same model with the skeleton joints as an
+   * extra output; if it cannot be downloaded, the standard "mhr-body.onnx" is used instead (skeleton = null).
+   */
+  constructor({ modelBaseUrl = DEFAULT_MODEL_BASE, onProgress = () => {}, bodyFile = BODY_FILE } = {}) {
     this.modelBaseUrl = modelBaseUrl.endsWith("/") ? modelBaseUrl : modelBaseUrl + "/";
+    this.bodyFile = bodyFile;
     this.onProgress = onProgress;
     this.ort = null;
     this.hmr = null;
@@ -114,7 +121,7 @@ export class StsMeshEstimator {
     const report = () => this.onProgress({ stage: "download", loaded: progress.loaded, total: progress.total });
     const [hmrBuf, bodyBuf, facesBuf] = await Promise.all([
       this.fetchModel(this.modelBaseUrl + MODEL_FILE, progress, report),
-      this.fetchModel(this.modelBaseUrl + BODY_FILE, progress, report),
+      this.fetchBody(progress, report),
       fetch(FACES_URL).then((r) => {
         if (!r.ok) throw new Error(`メッシュの面データを取得できません (HTTP ${r.status})`);
         return r.arrayBuffer();
@@ -170,7 +177,7 @@ export class StsMeshEstimator {
     const progress = { loaded: 0, total: 0 };
     const [hmrBuf, bodyBuf] = await Promise.all([
       this.fetchModel(this.modelBaseUrl + MODEL_FILE, progress, () => {}),
-      this.fetchModel(this.modelBaseUrl + BODY_FILE, progress, () => {}),
+      this.fetchBody(progress, () => {}),
     ]);
     for (const s of [this.hmr, this.body]) { try { s && s.release && s.release(); } catch { /* GPU already gone */ } }
     this.hmr = null; this.body = null;
@@ -181,6 +188,18 @@ export class StsMeshEstimator {
     this.backend = "wasm";
     this.gpuRuns = 0;
     return this.backend;
+  }
+
+  async fetchBody(progress, report) {
+    if (this.bodyFile !== BODY_FILE) {
+      try {
+        return await this.fetchModel(this.modelBaseUrl + this.bodyFile, progress, report);
+      } catch (e) {
+        console.warn(`${this.bodyFile} unavailable, using ${BODY_FILE}:`, e);
+        this.bodyFile = BODY_FILE;
+      }
+    }
+    return this.fetchModel(this.modelBaseUrl + BODY_FILE, progress, report);
   }
 
   async fetchModel(url, progress, report) {
@@ -257,7 +276,7 @@ export class StsMeshEstimator {
         volumeM3: c.volume
       };
     }
-    return { landmarks, worldLandmarks, vertices: r.vertices, joints3d: r.joints3d, camTrans: r.camTrans, meshCom,
+    return { landmarks, worldLandmarks, vertices: r.vertices, joints3d: r.joints3d, skeleton: r.skeleton, camTrans: r.camTrans, meshCom,
              mhrParams: r.mhrParams, shapeParams: r.shapeParams, focalPx: r.focal, ms };
   }
 
@@ -324,6 +343,7 @@ export class StsMeshEstimator {
       joints2d: Float32Array.from(o.joints_2d.data),
       joints3d: Float32Array.from(b.joints_3d.data),
       vertices: Float32Array.from(b.vertices.data),
+      skeleton: b.skeleton_joints ? Float32Array.from(b.skeleton_joints.data) : null,
       mhrParams, shapeParams,
     };
   }

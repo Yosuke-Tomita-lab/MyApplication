@@ -38,7 +38,7 @@ export class TimePlot {
     const css = getComputedStyle(document.documentElement);
     const fg = css.getPropertyValue("--muted").trim() || "#64748b";
     const grid = css.getPropertyValue("--grid").trim() || "#e2e8f0";
-    this.pad = { l: 46, r: 10, t: 56, b: 22 };
+    this.pad = { l: 46, r: 10, t: 60, b: 22 };
     const p = this.pad;
     const t = this.times;
     if (!t.length) {
@@ -81,7 +81,7 @@ export class TimePlot {
     for (const e of [...this.events].filter((e) => Number.isFinite(e.t)).sort((a, b) => a.t - b.t)) {
       const x = X(e.t);
       row = x - lastX < 70 ? (row + 1) % 3 : 0;
-      g.fillText(e.label, x + 2, 26 + row * 11);
+      g.fillText(e.label, x + 2, 33 + row * 10);
       lastX = x;
     }
     // series
@@ -97,15 +97,16 @@ export class TimePlot {
     }
     g.setLineDash([]);
     // legend
-    let lx = W - p.r;
+    let lx = W - p.r, ly = 0;
     g.font = "11px sans-serif";
     for (const s of [...this.series].reverse()) {
       const w = g.measureText(s.label).width;
+      if (lx - (w + 22) < 4 && lx < W - p.r) { lx = W - p.r; ly += 12; }   // wrap onto a second line
       lx -= w + 22;
       g.strokeStyle = s.color; g.lineWidth = 2; g.setLineDash(s.dash || []);
-      g.beginPath(); g.moveTo(lx, 8); g.lineTo(lx + 14, 8); g.stroke();
+      g.beginPath(); g.moveTo(lx, 8 + ly); g.lineTo(lx + 14, 8 + ly); g.stroke();
       g.setLineDash([]);
-      g.fillStyle = fg; g.fillText(s.label, lx + 17, 12);
+      g.fillStyle = fg; g.fillText(s.label, lx + 17, 12 + ly);
     }
     if (Number.isFinite(this.cursor)) {
       g.strokeStyle = "#ef4444"; g.lineWidth = 1.5;

@@ -2,7 +2,7 @@
  * 3D view for the lifting / carrying analyzer (Three.js r128, global THREE + THREE.OrbitControls).
  * World frame from liftAnalysis: X = forward, Y = up, Z = right, origin on the floor at the standing feet.
  */
-import { K } from "./liftAnalysis.js?v=20261204_1";
+import { K } from "./liftAnalysis.js?v=20261204_2";
 
 const BONES = [
   [K.lSho, K.rSho], [K.lHip, K.rHip],
@@ -57,7 +57,7 @@ export class LiftViewer {
     this.bones.renderOrder = 3;
     this.scene.add(this.bones);
     const trunkGeo = new THREE.BufferGeometry();
-    trunkGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(6), 3));
+    trunkGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(8 * 3), 3));   // spine polyline
     this.trunk = new THREE.Line(trunkGeo, new THREE.LineBasicMaterial({ color: 0xfacc15 }));
     this.scene.add(this.trunk);
 
@@ -167,7 +167,10 @@ export class LiftViewer {
     this.bones.visible = this.show.skeleton;
     const sho = J[K.lSho].map((v, a) => (v + J[K.rSho][a]) / 2);
     const tp = this.trunk.geometry.attributes.position;
-    tp.array.set(fr.l5, 0); tp.array.set(sho, 3); tp.needsUpdate = true;
+    const line = fr.spine ? fr.spine.pts : [fr.l5, sho];   // skeleton spine (pelvis .. neck), else L5/S1 -> shoulders
+    line.forEach((pt, k) => tp.array.set(pt, k * 3));
+    this.trunk.geometry.setDrawRange(0, line.length);
+    tp.needsUpdate = true;
     this.trunk.geometry.computeBoundingSphere();
     this.trunk.visible = this.show.skeleton;
 
@@ -193,8 +196,9 @@ export class LiftViewer {
         const T = this.mesh.trans;
         const tx = T[0][i] - origin[0], ty = T[1][i] - origin[1], tz = T[2][i] - origin[2];
         const out = this.bodyMesh.geometry.attributes.position.array;
+        const sc = 0.001 * (this.mesh.scale || 1);   // mm -> m, times the height scale
         for (let k = 0; k < v.length; k += 3) {
-          const x = v[k] * 0.001 + tx, y = v[k + 1] * 0.001 + ty, z = v[k + 2] * 0.001 + tz;
+          const x = v[k] * sc + tx, y = v[k + 1] * sc + ty, z = v[k + 2] * sc + tz;
           out[k] = x * fwd[0] + y * fwd[1] + z * fwd[2];
           out[k + 1] = x * up[0] + y * up[1] + z * up[2];
           out[k + 2] = x * right[0] + y * right[1] + z * right[2];
