@@ -2,7 +2,7 @@
  * 3D view for the lifting / carrying analyzer (Three.js r128, global THREE + THREE.OrbitControls).
  * World frame from liftAnalysis: X = forward, Y = up, Z = right, origin on the floor at the standing feet.
  */
-import { K, LOAD_JOINTS } from "./liftAnalysis.js?v=20261204_5";
+import { K, LOAD_JOINTS } from "./liftAnalysis.js?v=20261204_6";
 
 const BONES = [
   [K.lSho, K.rSho], [K.lHip, K.rHip],
@@ -16,7 +16,7 @@ export class LiftViewer {
     this.container = container;
     this.result = null;
     this.mesh = null;       // { faces, frames: Int16Array[] (mm, body-local) | null[], trans: [x[], y[], z[]] }
-    this.show = { mesh: true, skeleton: true, trail: true, load: true, grf: true };
+    this.show = { mesh: true, skeleton: true, trail: true, load: true };
     this.loadMode = "mag";
     this.loadMax = 1;
     this.index = 0;
@@ -88,12 +88,6 @@ export class LiftViewer {
       const m = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.85, depthTest: false }));
       m.renderOrder = 5; m.visible = false; this.scene.add(m); return m;
     });
-    // estimated ground reaction force per foot (length: body weight = 0.6 m)
-    this.grfArrows = [0x38bdf8, 0xf472b6].map((c) => {
-      const a = new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), new THREE.Vector3(), 0.5, c, 0.07, 0.045);
-      a.visible = false; this.scene.add(a); return a;
-    });
-
     this.trail = null;
     this.setView("3d");
 
@@ -248,18 +242,6 @@ export class LiftViewer {
       dot.scale.setScalar(0.018 + 0.045 * x);
       dot.material.color.setHSL(0.33 * (1 - x), 0.9, 0.5);   // green -> yellow -> red
     });
-    const g = fr.grf;
-    [["L", "copL"], ["R", "copR"]].forEach(([s, c], k) => {
-      const a = this.grfArrows[k];
-      const F = g && g[s];
-      const len = F ? Math.hypot(...F) / g.bw * 0.6 : 0;
-      a.visible = this.show.grf && len > 0.02;
-      if (!a.visible) return;
-      a.position.set(...g[c]);
-      a.setDirection(new THREE.Vector3(...F).normalize());
-      a.setLength(len, Math.min(0.07, len * 0.3), 0.045);
-    });
-
     this.box.visible = fr.holding;
     if (fr.holding) {
       this.box.position.set(fr.grip[0], fr.grip[1] - 0.05, fr.grip[2]);
