@@ -2,7 +2,7 @@
  * 3D view for the lifting / carrying analyzer (Three.js r128, global THREE + THREE.OrbitControls).
  * World frame from liftAnalysis: X = forward, Y = up, Z = right, origin on the floor at the standing feet.
  */
-import { K } from "./liftAnalysis.js?v=20261204_4";
+import { K, LOAD_JOINTS } from "./liftAnalysis.js?v=20261204_5";
 
 const BONES = [
   [K.lSho, K.rSho], [K.lHip, K.rHip],
@@ -16,7 +16,9 @@ export class LiftViewer {
     this.container = container;
     this.result = null;
     this.mesh = null;       // { faces, frames: Int16Array[] (mm, body-local) | null[], trans: [x[], y[], z[]] }
-    this.show = { mesh: true, skeleton: true, trail: true };
+    this.show = { mesh: true, skeleton: true, trail: true, load: true, grf: true };
+    this.loadMode = "mag";
+    this.loadMax = 1;
     this.index = 0;
     this.init();
   }
@@ -80,6 +82,17 @@ export class LiftViewer {
     this.box.add(new THREE.LineSegments(new THREE.EdgesGeometry(this.box.geometry), new THREE.LineBasicMaterial({ color: 0x22c55e })));
     this.box.visible = false;
     this.scene.add(this.box);
+
+    // joint loads: one sphere per joint, colour and size by |moment| (Nm/kg)
+    this.loadDots = LOAD_JOINTS.map(() => {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.85, depthTest: false }));
+      m.renderOrder = 5; m.visible = false; this.scene.add(m); return m;
+    });
+    // estimated ground reaction force per foot (length: body weight = 0.6 m)
+    this.grfArrows = [0x38bdf8, 0xf472b6].map((c) => {
+      const a = new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), new THREE.Vector3(), 0.5, c, 0.07, 0.045);
+      a.visible = false; this.scene.add(a); return a;
+    });
 
     this.trail = null;
     this.setView("3d");
@@ -174,6 +187,15 @@ export class LiftViewer {
     this.trail.visible = this.show.trail;
     this.scene.add(this.trail);
     this.setView("3d");
+    this.setLoadMode(this.loadMode);
+  }
+
+  /** mode: "mag" (3D net moment) or "sag" (sagittal component); colours run from 0 to the trial's largest value. */
+  setLoadMode(mode) {
+    this.loadMode = mode === "sag" ? "sag" : "mag";
+    let mx = 0;
+    if (this.result) for (const fr of this.result.frames) for (const j of LOAD_JOINTS) mx = Math.max(mx, Math.abs(fr.loads?.[j.key]?.[this.loadMode] ?? 0));
+    this.loadMax = mx > 0 ? mx : 1;
     this.update(this.index);
   }
 
@@ -215,6 +237,28 @@ export class LiftViewer {
       this.comTotalDot.position.set(...fr.comTotal);
       this.comTotalFloor.position.set(fr.comTotal[0], 0.001, fr.comTotal[2]);
     }
+
+    LOAD_JOINTS.forEach((j, k) => {
+      const dot = this.loadDots[k];
+      const L = fr.loads && fr.loads[j.key];
+      dot.visible = this.show.load && !!L;
+      if (!dot.visible) return;
+      const x = Math.min(1, Math.abs(L[this.loadMode]) / this.loadMax);
+      dot.position.set(...(j.kp === null ? fr.l5 : J[j.kp]));
+      dot.scale.setScalar(0.018 + 0.045 * x);
+      dot.material.color.setHSL(0.33 * (1 - x), 0.9, 0.5);   // green -> yellow -> red
+    });
+    const g = fr.grf;
+    [["L", "copL"], ["R", "copR"]].forEach(([s, c], k) => {
+      const a = this.grfArrows[k];
+      const F = g && g[s];
+      const len = F ? Math.hypot(...F) / g.bw * 0.6 : 0;
+      a.visible = this.show.grf && len > 0.02;
+      if (!a.visible) return;
+      a.position.set(...g[c]);
+      a.setDirection(new THREE.Vector3(...F).normalize());
+      a.setLength(len, Math.min(0.07, len * 0.3), 0.045);
+    });
 
     this.box.visible = fr.holding;
     if (fr.holding) {

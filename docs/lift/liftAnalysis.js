@@ -19,6 +19,8 @@
  *     upper-trunk inclination; mid and upper trunk as two segments in the L5/S1 moment
  *   - top-down L5/S1 moment: head, trunk above L5/S1, both arms (de Leva 1996 masses), plus the box at the hands
  *     during the holding window; M = sum (r_i - r_L5S1) x m_i (a_i - g). Segment angular momentum is ignored.
+ *   - estimated GRF (no force plate) and joint loads (shoulder, elbow, hip, knee, ankle; Nm/kg): see the block
+ *     "Ground reaction force and joint loads" below
  *   - whole-body CoM = volume centroid of the mesh (uniform density); while the box is held, also the body + box
  *     CoM with the box's mass at the middle of the hands. Sway during quiet standing uses the CoM
  *     relative to the mid-ankle point: both come from the same mesh, so the per-frame camera-distance error of a
@@ -79,15 +81,43 @@ export const K = {
 /** de Leva (1996) mass fractions and CoM positions from the proximal end. */
 const SEGMENTS = {
   male:   { head: 0.0694, upperTrunk: 0.1596, midTrunk: 0.1633, upperArm: 0.0271, foreArm: 0.0162, hand: 0.0061,
-            upperArmCom: 0.5772, foreArmCom: 0.4574 },
+            upperArmCom: 0.5772, foreArmCom: 0.4574,
+            thigh: 0.1416, shank: 0.0433, foot: 0.0137, thighCom: 0.4095, shankCom: 0.4459, footCom: 0.4415 },
   female: { head: 0.0668, upperTrunk: 0.1545, midTrunk: 0.1465, upperArm: 0.0255, foreArm: 0.0138, hand: 0.0056,
-            upperArmCom: 0.5754, foreArmCom: 0.4559 },
+            upperArmCom: 0.5754, foreArmCom: 0.4559,
+            thigh: 0.1478, shank: 0.0481, foot: 0.0129, thighCom: 0.3612, shankCom: 0.4416, footCom: 0.4014 },
 };
 /** CoM of the trunk above L5/S1 (upper + middle trunk), as a fraction of L5/S1 -> shoulder centre. */
 const TRUNK_ABOVE_L5_COM = 0.6;
 /** Hand CoM beyond the wrist, as a fraction of the elbow -> wrist length. */
 const HAND_COM_BEYOND_WRIST = 0.25;
 const G = 9.81;
+
+/**
+ * Joints whose internal moments are reported (Nm/kg). sag = sagittal component (about the pelvis medio-lateral axis)
+ * with the sign named in `pos`; mag = magnitude of the 3D net moment. kp = keypoint for the 3D view (null = L5/S1).
+ */
+export const LOAD_JOINTS = [
+  { key: "shoulderL", label: "肩 左", kp: 5, pos: "屈曲" },
+  { key: "shoulderR", label: "肩 右", kp: 6, pos: "屈曲" },
+  { key: "elbowL", label: "肘 左", kp: 7, pos: "屈曲" },
+  { key: "elbowR", label: "肘 右", kp: 8, pos: "屈曲" },
+  { key: "l5s1", label: "L5/S1", kp: null, pos: "伸展" },
+  { key: "hipL", label: "股 左", kp: 9, pos: "伸展" },
+  { key: "hipR", label: "股 右", kp: 10, pos: "伸展" },
+  { key: "kneeL", label: "膝 左", kp: 11, pos: "伸展" },
+  { key: "kneeR", label: "膝 右", kp: 12, pos: "伸展" },
+  { key: "ankleL", label: "足 左", kp: 13, pos: "底屈" },
+  { key: "ankleR", label: "足 右", kp: 14, pos: "底屈" },
+];
+/** Left/right GRF split: moving-average window (s) that smooths the hand-over between feet during gait. */
+const GRF_SHARE_SMOOTH_S = 0.1;
+/**
+ * A foot is taken as off the floor when it moves faster than CONTACT_SPEED (m/s, horizontal) or its sole is more than
+ * STEP_HEIGHT (m) above the other foot's. The height margin is wide because the mesh can put a planted foot a few cm
+ * higher than the other while the trunk is bent.
+ */
+const STEP_HEIGHT = 0.08, CONTACT_SPEED = 0.8;
 
 /** MHR skeleton joints used for the spine (index into the 127-joint skeleton), in the order stored per sample. */
 export const SPINE_JOINTS = [1, 34, 35, 36, 37, 110];   // pelvis, spine0 (~L5/S1), spine1 (~L3), spine2 (~T11/T12), spine3, neck (~C7)
@@ -408,6 +438,144 @@ export function analyzeLift(rawSamples, o) {
     });
   }
 
+  // Ground reaction force and joint loads (estimates; no force plate).
+  //  Total GRF from Newton's law on the body (mesh CoM) and the held box: F = m_body (a_CoM + g) + m_box (a_hands + g).
+  //  All accelerations are relative to the supporting foot (cancels the camera-distance jitter). Centre of pressure
+  //  (CoP) under the body + box CoM (quasi-static). Left/right split: lever rule along the line between the feet (static two-support
+  //  equilibrium), one foot only when the other is off the floor (sole higher or moving fast, as in a step), and a 0.1 s moving
+  //  average so the load passes smoothly from foot to foot. Each foot's CoP lies within that foot (heel..toe).
+  //  Lower limbs bottom-up (foot, shank, thigh; de Leva) with that foot's GRF; arms top-down (hand, forearm, upper arm)
+  //  with half of the box at each hand. M_joint = sum (r_i - r_j) x m_i (a_i + g) - (CoP - r_j) x F. Segment angular
+  //  momentum is ignored, as in the L5/S1 model.
+  {
+    const legSeg = (side) => {
+      const hip = side === "L" ? K.lHip : K.rHip, knee = side === "L" ? K.lKnee : K.rKnee, ank = side === "L" ? K.lAnk : K.rAnk;
+      const heel = side === "L" ? K.lHeel : K.rHeel, toe = side === "L" ? K.lToe : K.rToe;
+      return { hip, knee, ank, heel, toe,
+        thigh: W.map((w) => lerp(w[hip], w[knee], S.thighCom)),
+        shank: W.map((w) => lerp(w[knee], w[ank], S.shankCom)),
+        foot: W.map((w) => lerp(w[heel], w[toe], S.footCom)) };
+    };
+    const legs = { L: legSeg("L"), R: legSeg("R") };
+    for (const lg of Object.values(legs)) { lg.aThigh = accel(lg.thigh); lg.aShank = accel(lg.shank); lg.aFoot = accel(lg.foot); }
+    const footCenter = (lg, i) => mid(W[i][lg.heel], W[i][lg.toe]);
+    const vFootL = velo(W.map((_, i) => footCenter(legs.L, i))), vFootR = velo(W.map((_, i) => footCenter(legs.R, i)));
+    const aCom = accel(com);
+    // 1) support (which feet are on the floor)
+    const support = [];
+    for (let i = 0; i < n; i++) {
+      const w = W[i];
+      const lowL = Math.min(w[K.lHeel][1], w[K.lToe][1]), lowR = Math.min(w[K.rHeel][1], w[K.rToe][1]);
+      const floorY = Math.min(lowL, lowR);
+      let sup = "double";
+      {   // a foot is in the air when its sole is above the other's or it moves fast (stepping, walking)
+        const sp = (v) => Math.hypot(v[0], v[2]);
+        const cL = lowL - floorY < STEP_HEIGHT && sp(vFootL[i]) < CONTACT_SPEED;
+        const cR = lowR - floorY < STEP_HEIGHT && sp(vFootR[i]) < CONTACT_SPEED;
+        if (cL && !cR) sup = "L"; else if (cR && !cL) sup = "R";
+      }
+      support.push(sup);
+    }
+    // Accelerations are taken relative to the foot (feet) on the floor. A supporting foot does not move, so this is
+    // still an inertial frame, and the camera-distance jitter shared by the whole mesh cancels (as in the sway).
+    const aFootL = accel(W.map((_, i) => footCenter(legs.L, i))), aFootR = accel(W.map((_, i) => footCenter(legs.R, i)));
+    const aRef = support.map((sp, i) => {
+      const wL = sp === "L" ? 1 : sp === "R" ? 0 : 0.5;
+      return add(scl(aFootL[i], wL), scl(aFootR[i], 1 - wL));
+    });
+    const rel = (a, i) => sub(a, aRef[i]);
+    // 2) total force, CoP, raw left share
+    const Ftot = [], copT = [], shareRaw = [];
+    for (let i = 0; i < n; i++) {
+      const fr = frames[i], w = W[i];
+      const ac = rel(aCom[i], i);
+      let F = scl([ac[0], ac[1] + G, ac[2]], bm);
+      if (fr.holding) { const a = rel(segAcc.grip[i], i); F = add(F, scl([a[0], a[1] + G, a[2]], boxMass)); }
+      Ftot.push(F);
+      const floorY = Math.min(w[K.lHeel][1], w[K.lToe][1], w[K.rHeel][1], w[K.rToe][1]);
+      // CoP under the body + box CoM (quasi-static). The dynamic correction (- h F_h / F_v) is left out: from a
+      // single camera it moves the CoP by about +-10 cm from frame to frame, more than the effect itself.
+      const c = fr.comTotal;
+      const cop = [c[0], floorY, c[2]];
+      copT.push(cop);
+      const sup = support[i];
+      if (sup === "L") shareRaw.push(1);
+      else if (sup === "R") shareRaw.push(0);
+      else {
+        const pL = footCenter(legs.L, i), pR = footCenter(legs.R, i);
+        const d = [pL[0] - pR[0], 0, pL[2] - pR[2]];
+        const dd = d[0] * d[0] + d[2] * d[2];
+        shareRaw.push(dd < 0.05 * 0.05 ? 0.5 : Math.max(0, Math.min(1, ((cop[0] - pR[0]) * d[0] + (cop[2] - pR[2]) * d[2]) / dd)));
+      }
+    }
+    // Whole-body acceleration is a second derivative of the mesh CoM; it is low-passed like the body position (2 Hz).
+    {
+      const cols = [0, 1, 2].map((a) => butterFiltfilt(Float64Array.from(Ftot, (F) => F[a]), fs, transFc));
+      for (let i = 0; i < n; i++) Ftot[i] = [cols[0][i], cols[1][i], cols[2][i]];
+    }
+    const half = Math.max(0, Math.round(GRF_SHARE_SMOOTH_S * fs / 2));
+    const shareL = shareRaw.map((_, i) => {
+      let s = 0, c = 0;
+      for (let j = Math.max(0, i - half); j <= Math.min(n - 1, i + half); j++) { s += shareRaw[j]; c++; }
+      return s / c;
+    });
+    // 2) per-foot CoP and joint moments
+    const mOf = (name) => S[name] * bm;
+    const accTerm = (r, P, m, a) => cross(sub(r, P), scl([a[0], a[1] + G, a[2]], m));
+    for (let i = 0; i < n; i++) {
+      const fr = frames[i], w = W[i];
+      const rAx = cross(fr.heading, Y);   // medio-lateral axis (right)
+      const sL = shareL[i];
+      const pL = footCenter(legs.L, i), pR = footCenter(legs.R, i);
+      const line = lerp(pR, pL, sL);                       // where the total CoP meets the foot line
+      const off = sub(copT[i], line); off[1] = 0;
+      const footCop = (lg, p) => {
+        const he = w[lg.heel], to = w[lg.toe];
+        const ax = [to[0] - he[0], 0, to[2] - he[2]];
+        const len = Math.hypot(ax[0], ax[2]) || 1;
+        const u = [ax[0] / len, 0, ax[2] / len];
+        const q = add(p, scl(u, dot(off, u)));            // move along the foot by the CoP's offset from the foot line
+        const rel = [q[0] - he[0], 0, q[2] - he[2]];
+        const along = dot(rel, u);
+        const perp = sub(rel, scl(u, along));
+        const a = Math.max(0, Math.min(len, along));       // keep it between heel and toe
+        return [he[0] + u[0] * a + perp[0], Math.min(he[1], to[1]), he[2] + u[2] * a + perp[2]];
+      };
+      const F = Ftot[i];
+      const FL = scl(F, sL), FR = scl(F, 1 - sL);
+      const copL = footCop(legs.L, pL), copR = footCop(legs.R, pR);
+      const loads = {};
+      const put = (key, M, sign) => { loads[key] = { sag: sign * dot(M, rAx) / bm, mag: norm(M) / bm }; };
+      for (const [side, Fk, cop] of [["L", FL, copL], ["R", FR, copR]]) {
+        const lg = legs[side];
+        const A = w[lg.ank], Kn = w[lg.knee], H = w[lg.hip];
+        const foot = [lg.foot[i], mOf("foot"), rel(lg.aFoot[i], i)], shank = [lg.shank[i], mOf("shank"), rel(lg.aShank[i], i)], thigh = [lg.thigh[i], mOf("thigh"), rel(lg.aThigh[i], i)];
+        const mom = (P, segs) => {
+          let M = scl(cross(sub(cop, P), Fk), -1);
+          for (const [r, m, a] of segs) M = add(M, accTerm(r, P, m, a));
+          return M;
+        };
+        put("ankle" + side, mom(A, [foot]), -1);                 // plantarflexion +
+        put("knee" + side, mom(Kn, [foot, shank]), 1);          // extension +
+        put("hip" + side, mom(H, [foot, shank, thigh]), -1);    // extension +
+      }
+      for (const side of ["L", "R"]) {
+        const sho = w[side === "L" ? K.lSho : K.rSho], elb = w[side === "L" ? K.lElb : K.rElb];
+        const hand = [segPos["hand" + side][i], mOf("hand"), rel(segAcc["hand" + side][i], i)];
+        const fore = [segPos["fArm" + side][i], mOf("foreArm"), rel(segAcc["fArm" + side][i], i)];
+        const upper = [segPos["uArm" + side][i], mOf("upperArm"), rel(segAcc["uArm" + side][i], i)];
+        const segs = [hand, fore];
+        if (fr.holding) segs.push([segPos["hand" + side][i], boxMass / 2, hand[2]]);
+        const mom = (P, list) => list.reduce((M, [r, m, a]) => add(M, accTerm(r, P, m, a)), [0, 0, 0]);
+        put("elbow" + side, mom(elb, segs), 1);                  // flexion +
+        put("shoulder" + side, mom(sho, [...segs, upper]), 1);   // flexion +
+      }
+      loads.l5s1 = { sag: fr.mExt / bm, mag: Math.hypot(fr.mExt, fr.mLat, fr.mTwist) / bm };
+      fr.loads = loads;
+      fr.grf = { total: F, L: FL, R: FR, cop: copT[i], copL, copR, shareL: sL, support: support[i], bw: bm * G };
+    }
+  }
+
   // Segmented-trunk angles relative to quiet standing, and each part's share of the upper-trunk inclination:
   //   d(thoracic segment inclination) = d(thigh) + d(hip: pelvis on femur) + d(lumbar) + d(thoracic), exactly.
   if (hasSpine) {
@@ -447,7 +615,7 @@ export function analyzeLift(rawSamples, o) {
     markers[e.key] = { label: e.label, t: events[e.key], trunkFlex: fr.trunkFlex, hipFlexL: fr.hipFlexL, hipFlexR: fr.hipFlexR,
       kneeFlexL: fr.kneeFlexL, kneeFlexR: fr.kneeFlexR, mExt: fr.mExt, comY: fr.com[1], comTotalY: fr.comTotal[1], gripDistH: fr.gripDistH,
       pelvicTilt: fr.pelvicTilt, lumbarFlex: fr.lumbarFlex, thoracicFlex: fr.thoracicFlex, upperTrunkIncl: fr.upperTrunkIncl,
-      contrib: fr.contrib, share: fr.share };
+      contrib: fr.contrib, share: fr.share, loads: fr.loads, grf: fr.grf };
   }
   return {
     frames, frame, sway, phases, whole, markers,
