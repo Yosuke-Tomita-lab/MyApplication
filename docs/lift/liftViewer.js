@@ -2,7 +2,7 @@
  * 3D view for the lifting / carrying analyzer (Three.js r128, global THREE + THREE.OrbitControls).
  * World frame from liftAnalysis: X = forward, Y = up, Z = right, origin on the floor at the standing feet.
  */
-import { K } from "./liftAnalysis.js?v=20261204_2";
+import { K } from "./liftAnalysis.js?v=20261204_3";
 
 const BONES = [
   [K.lSho, K.rSho], [K.lHip, K.rHip],
@@ -133,6 +133,33 @@ export class LiftViewer {
     this.scene.add(this.bodyMesh);
   }
 
+  /** Temporal smoothing of the displayed mesh: Gaussian over neighbouring frames, sigma in frames (0 = off). */
+  setMeshSmoothing(sigmaFrames) {
+    this.meshSigma = sigmaFrames > 0 ? sigmaFrames : 0;
+    this.update(this.index);
+  }
+
+  smoothedVertices(i) {
+    const F = this.mesh.frames;
+    const sig = this.meshSigma || 0;
+    if (!sig || !F[i]) return F[i];
+    const R = Math.ceil(3 * sig);
+    const len = F[i].length;
+    if (!this.smoothBuf || this.smoothBuf.length !== len) this.smoothBuf = new Float32Array(len);
+    const out = this.smoothBuf;
+    out.fill(0);
+    let wsum = 0;
+    for (let j = Math.max(0, i - R); j <= Math.min(F.length - 1, i + R); j++) {
+      if (!F[j]) continue;
+      const w = Math.exp(-0.5 * ((j - i) / sig) ** 2);
+      const v = F[j];
+      for (let k = 0; k < len; k++) out[k] += w * v[k];
+      wsum += w;
+    }
+    for (let k = 0; k < len; k++) out[k] /= wsum;
+    return out;
+  }
+
   setResult(result) {
     this.result = result;
     if (this.trail) { this.scene.remove(this.trail); this.trail.geometry.dispose(); this.trail = null; }
@@ -189,7 +216,7 @@ export class LiftViewer {
     }
 
     if (this.bodyMesh) {
-      const v = this.mesh.frames[i];
+      const v = this.smoothedVertices(i);
       this.bodyMesh.visible = this.show.mesh && !!v;
       if (v) {
         const { origin, fwd, up, right } = r.frame;

@@ -101,7 +101,7 @@
       <summary class="note">解析の詳細設定</summary>
       <div class="grid g3" style="margin-top:8px">
         <label class="f">推定のフレームレート (fps)<select id="anaFps"><option>10</option><option>15</option><option selected>30</option><option>60</option></select></label>
-        <label class="f">ローパスフィルタ：姿勢 (Hz)<input type="number" id="cutoff" min="1" max="20" step="0.5" value="6"></label>
+        <label class="f">ローパスフィルタ：姿勢 (Hz)<input type="number" id="cutoff" min="0" max="20" step="0.5" value="6" title="0 で平滑化なし"></label>
         <label class="f">ローパスフィルタ：体の位置 (Hz)<input type="number" id="transCutoff" min="0.5" max="20" step="0.5" value="2"></label>
         <label class="f">L5/S1 の位置（股関節中心→肩中心の比率）<input type="number" id="l5Ratio" min="0" max="0.5" step="0.01" value="0.18"></label>
         <label class="f">メッシュの保持<select id="keepMesh"><option value="1" selected>保持する（3D表示用）</option><option value="0">保持しない（メモリ節約）</option></select></label>
@@ -166,6 +166,14 @@
       <label class="note"><input type="checkbox" id="showMesh" checked> メッシュ</label>
       <label class="note"><input type="checkbox" id="showSkel" checked> 骨格</label>
       <label class="note"><input type="checkbox" id="showTrail" checked> 重心軌跡</label>
+      <select id="smoothing" title="時間方向のスムージング。3D表示だけでなく、解析値・グラフ・CSVもこの平滑化後のデータで計算します">
+        <option value="0">平滑化なし</option>
+        <option value="10">平滑化 弱（10 Hz）</option>
+        <option value="6" selected>平滑化 中（6 Hz）</option>
+        <option value="4">平滑化 強（4 Hz）</option>
+        <option value="2">平滑化 最強（2 Hz）</option>
+        <option value="custom" disabled hidden>平滑化 カスタム</option>
+      </select>
       <span class="note">赤：重心（床への投影つき）　黄：L5/S1 と背骨（または体幹線）　緑：箱</span>
     </div>
     <div class="grid g2">
@@ -220,7 +228,7 @@
       <li>体幹の分節：体モデル（MHR）の骨格の背骨の関節を使います。骨盤＝骨盤→最下位の背骨関節（L5/S1付近）、腰椎部＝L5/S1付近→胸腰移行部付近、胸椎部＝胸腰移行部付近→頸部（C7付近）。骨盤前傾、腰椎屈曲（骨盤に対する腰椎部）、胸椎屈曲（腰椎部に対する胸椎部）、股関節屈曲（骨盤に対する大腿）は、いずれも安静立位を 0° とした変化量です。背中はカメラに映らないため、腰椎と胸椎への曲がりの配分はモデルが学習した典型的な動きの影響を受けます。傾向として見てください。</li>
       <li>背骨の関節を出力するモデル（mhr-body-skel.onnx）を読み込めない場合は、体幹を1つの剛体として扱い、股関節屈曲は体幹（股関節中心→肩中央）と大腿の相対角になります。</li>
       <li>L5/S1 モーメントはトップダウン法：頭部、L5/S1 より上の体幹（背骨の関節があるときは中部体幹と上部体幹の2つに分け、それぞれ背骨に沿って配置）、両上肢（de Leva 1996 の質量比）と、保持区間の箱（両手の中央に作用）について Σ(r−r<sub>L5/S1</sub>)×m(a−g)。セグメントの角運動量は無視しています。伸展モーメントが正です。</li>
-      <li>時系列は2次バターワース（往復、ゼロ位相）で平滑化します。カメラからの距離の推定は姿勢より大きく揺れるため、体の位置は姿勢とは別に低めの周波数（既定 2 Hz）で平滑化しています。</li>
+      <li>時系列は2次バターワース（往復、ゼロ位相）で平滑化します。3Dモデル欄の「平滑化」で強さを選べます（なし／弱 10 Hz／中 6 Hz／強 4 Hz／最強 2 Hz、既定は中）。3D表示のメッシュ、解析値、グラフ、CSV のすべてに同じ設定が使われます。カメラからの距離の推定は姿勢より大きく揺れるため、体の位置は姿勢とは別に低めの周波数（既定 2 Hz）で平滑化しています。</li>
       <li>単眼カメラでは体の大きさとカメラからの距離を区別できません。身長を入れると、安静立位でのメッシュの身長（足底〜頭頂）が入力値に合うように、すべての位置を同じ倍率で補正します（映像上の見え方は変わらず、距離・重心移動・重心動揺・モーメントの腕の長さが補正されます）。</li>
       <li>L5/S1 は骨格の最下位の背骨関節を使います。骨格がない場合は、股関節中心と肩中心を結ぶ線上の位置（既定 0.18）で近似します。</li>
       <li>重心は推定メッシュの体積重心（密度一様）です。単眼カメラのためカメラからの距離（奥行き）の誤差が大きく、重心軌跡には数cmの揺れが入ります。</li>
@@ -231,9 +239,9 @@
 
 <script type="module">
   import { StsMeshEstimator, DEFAULT_MODEL_BASE } from "../stsMeshEstimator.js?v=20261204_2";
-  import { TASKS, K, SPINE_JOINTS, analyzeLift, phasesOf, estimateStature } from "./liftAnalysis.js?v=20261204_2";
-  import { LiftViewer } from "./liftViewer.js?v=20261204_2";
-  import { TimePlot, drawSway } from "./liftPlot.js?v=20261204_2";
+  import { TASKS, K, SPINE_JOINTS, analyzeLift, phasesOf, estimateStature } from "./liftAnalysis.js?v=20261204_3";
+  import { LiftViewer } from "./liftViewer.js?v=20261204_3";
+  import { TimePlot, drawSway } from "./liftPlot.js?v=20261204_3";
 
   const $ = (id) => document.getElementById(id);
   const front = $("front"), side = $("side"), overlay = $("overlay");
@@ -652,7 +660,7 @@
     const bm = bodyMass();
     try {
       result = analyzeLift(est.samples, {
-        fs: est.meta.fs, cutoffHz: num("cutoff") || 6, transCutoffHz: num("transCutoff") || 2, task, events,
+        fs: est.meta.fs, cutoffHz: num("cutoff") ?? 6, transCutoffHz: num("transCutoff") ?? 2, task, events,
         heightM: (num("height") || 0) / 100, bodyMassKg: bm.value, boxMassKg: num("boxMass") || 0,
         boxFrom: events[$("boxFrom").value], boxTo: events[$("boxTo").value],
         sex: $("sex").value, l5Ratio: num("l5Ratio") ?? 0.18,
@@ -673,6 +681,30 @@
   $("showSkel").onchange = (e) => viewer.setVisible("skeleton", e.target.checked);
   $("showTrail").onchange = (e) => viewer.setVisible("trail", e.target.checked);
 
+  // Smoothing level, as in the sit-to-stand app: one choice drives the 3D mesh, the values, the graphs and the CSV.
+  // It sets the posture low-pass cut-off (詳細設定); the mesh is smoothed with a Gaussian of matching width.
+  function applyMeshSmoothing() {
+    const fc = num("cutoff") ?? 0;
+    const fs = est?.meta?.fs || 30;
+    viewer.setMeshSmoothing(fc > 0 ? 0.1325 / fc * fs : 0);   // Gaussian sigma (frames) with about the same -3 dB point
+  }
+  function syncSmoothingSelect() {
+    const v = String(num("cutoff") ?? 0);
+    $("smoothing").value = [...$("smoothing").options].some((o) => o.value === v) ? v : "custom";
+  }
+  $("smoothing").onchange = () => {
+    if ($("smoothing").value === "custom") return;
+    $("cutoff").value = $("smoothing").value;
+    try { localStorage.setItem("lift.smoothingHz", $("smoothing").value); } catch { /* storage unavailable */ }
+    applyMeshSmoothing();
+    recompute();
+  };
+  $("cutoff").addEventListener("change", () => { syncSmoothingSelect(); applyMeshSmoothing(); });
+  try {
+    const saved = localStorage.getItem("lift.smoothingHz");
+    if (saved !== null && [...$("smoothing").options].some((o) => o.value === saved && !o.disabled)) { $("smoothing").value = saved; $("cutoff").value = saved; }
+  } catch { /* storage unavailable */ }
+
   const onSeek = (t) => seekTo(t);
   const plotTrunk = new TimePlot($("plotTrunk"), { onSeek });
   const plotJoints = new TimePlot($("plotJoints"), { onSeek });
@@ -685,6 +717,7 @@
 
   function refreshAll() {
     viewer.setMeshData(est ? est.faces : null, est ? est.meshes : null, null);
+    applyMeshSmoothing();
     recompute();
     if (est && viewer.mesh && result) viewer.mesh.trans = result.smoothedTrans;
     viewer.setResult(result);
@@ -903,7 +936,7 @@
       if (st.boxFrom) $("boxFrom").value = st.boxFrom;
       if (st.boxTo) $("boxTo").value = st.boxTo;
       if (st.anaFps) $("anaFps").value = st.anaFps;
-      if (st.cutoff) $("cutoff").value = st.cutoff;
+      if (Number.isFinite(st.cutoff)) { $("cutoff").value = st.cutoff; syncSmoothingSelect(); }
       if (st.transCutoff) $("transCutoff").value = st.transCutoff;
       if (Number.isFinite(st.l5Ratio)) $("l5Ratio").value = st.l5Ratio;
       if (p.estimate) {
