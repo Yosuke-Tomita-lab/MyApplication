@@ -78,6 +78,21 @@ export const K = {
   lHip: 9, rHip: 10, lKnee: 11, rKnee: 12, lAnk: 13, rAnk: 14, lHeel: 17, rHeel: 20, lToe: 15, rToe: 18,
 };
 
+/** MHR70 keypoint names (sam-3d-body metadata/mhr70.py), index = keypoint index. */
+export const MHR70_NAMES = [
+  "nose", "left-eye", "right-eye", "left-ear", "right-ear", "left-shoulder",
+  "right-shoulder", "left-elbow", "right-elbow", "left-hip", "right-hip", "left-knee",
+  "right-knee", "left-ankle", "right-ankle", "left-big-toe-tip", "left-small-toe-tip", "left-heel",
+  "right-big-toe-tip", "right-small-toe-tip", "right-heel", "right-thumb-tip", "right-thumb-first-joint", "right-thumb-second-joint",
+  "right-thumb-third-joint", "right-index-tip", "right-index-first-joint", "right-index-second-joint", "right-index-third-joint", "right-middle-tip",
+  "right-middle-first-joint", "right-middle-second-joint", "right-middle-third-joint", "right-ring-tip", "right-ring-first-joint", "right-ring-second-joint",
+  "right-ring-third-joint", "right-pinky-tip", "right-pinky-first-joint", "right-pinky-second-joint", "right-pinky-third-joint", "right-wrist",
+  "left-thumb-tip", "left-thumb-first-joint", "left-thumb-second-joint", "left-thumb-third-joint", "left-index-tip", "left-index-first-joint",
+  "left-index-second-joint", "left-index-third-joint", "left-middle-tip", "left-middle-first-joint", "left-middle-second-joint", "left-middle-third-joint",
+  "left-ring-tip", "left-ring-first-joint", "left-ring-second-joint", "left-ring-third-joint", "left-pinky-tip", "left-pinky-first-joint",
+  "left-pinky-second-joint", "left-pinky-third-joint", "left-wrist", "left-olecranon", "right-olecranon", "left-cubital-fossa",
+  "right-cubital-fossa", "left-acromion", "right-acromion", "neck",
+];
 /** de Leva (1996) mass fractions and CoM positions from the proximal end. */
 const SEGMENTS = {
   male:   { head: 0.0694, upperTrunk: 0.1596, midTrunk: 0.1633, upperArm: 0.0271, foreArm: 0.0162, hand: 0.0061,
@@ -123,6 +138,8 @@ const STEP_HEIGHT = 0.08, CONTACT_SPEED = 0.8;
 
 /** MHR skeleton joints used for the spine (index into the 127-joint skeleton), in the order stored per sample. */
 export const SPINE_JOINTS = [1, 34, 35, 36, 37, 110];   // pelvis, spine0 (~L5/S1), spine1 (~L3), spine2 (~T11/T12), spine3, neck (~C7)
+/** Names of SPINE_JOINTS for output. */
+export const SPINE_NAMES = ["pelvis", "spine0", "spine1", "spine2", "spine3", "neck-skel"];
 const SP = { pelvis: 0, s0: 1, s1: 2, s2: 3, s3: 4, neck: 5 };
 /** de Leva mid trunk (xiphoid -> omphalion) CoM: 45.02% from xiphoid; upper trunk (suprasternale -> xiphoid): 50.66%. */
 const MPT_COM_FROM_TOP = 0.4502, UPT_COM_FROM_TOP = 0.5066;
