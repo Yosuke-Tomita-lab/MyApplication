@@ -440,8 +440,9 @@ export function analyzeLift(rawSamples, o) {
 
   // Ground reaction force and joint loads (estimates; no force plate).
   //  Total GRF from Newton's law on the body (mesh CoM) and the held box: F = m_body (a_CoM + g) + m_box (a_hands + g).
-  //  All accelerations are relative to the supporting foot (cancels the camera-distance jitter). Centre of pressure
-  //  (CoP) under the body + box CoM (quasi-static). Left/right split: lever rule along the line between the feet (static two-support
+  //  All accelerations are relative to the supporting foot (cancels the camera-distance jitter). Only the vertical
+  //  component is used; each foot's force points at the body + box CoM. Centre of pressure (CoP) under the
+  //  body + box CoM (quasi-static). Left/right split: lever rule along the line between the feet (static two-support
   //  equilibrium), one foot only when the other is off the floor (sole higher or moving fast, as in a step), and a 0.1 s moving
   //  average so the load passes smoothly from foot to foot. Each foot's CoP lies within that foot (heel..toe).
   //  Lower limbs bottom-up (foot, shank, thigh; de Leva) with that foot's GRF; arms top-down (hand, forearm, upper arm)
@@ -475,6 +476,31 @@ export function analyzeLift(rawSamples, o) {
         if (cL && !cR) sup = "L"; else if (cR && !cL) sup = "R";
       }
       support.push(sup);
+    }
+    // Refine each step with kinematic gait events (Zeni et al. 2008): the foot leaves the floor when its toe is furthest
+    // behind the CoM (toe-off) and lands when its heel is furthest ahead (heel strike). The speed rule above only finds
+    // the middle of a swing; low frame rates and smoothing blur its start and end.
+    {
+      const R = Math.max(1, Math.round(0.2 * fs));
+      const air = {};
+      for (const side of ["L", "R"]) {
+        const lg = legs[side];
+        const ahead = (k, i) => dot(sub(W[i][k], frames[i].comTotal), frames[i].heading);
+        const raw = support.map((sp) => sp !== "double" && sp !== side);   // this foot taken as off the floor
+        const out = new Array(n).fill(false);
+        for (let a = 0; a < n; a++) {
+          if (!raw[a] || (a > 0 && raw[a - 1])) continue;
+          let b = a; while (b + 1 < n && raw[b + 1]) b++;
+          let to = a, hs = b;
+          for (let i = Math.max(0, a - R); i <= Math.min(n - 1, a + R); i++) if (ahead(lg.toe, i) < ahead(lg.toe, to)) to = i;
+          for (let i = Math.max(0, b - R); i <= Math.min(n - 1, b + R); i++) if (ahead(lg.heel, i) > ahead(lg.heel, hs)) hs = i;
+          if (hs - to < 2) { for (let i = a; i <= b; i++) out[i] = true; }
+          else for (let i = to + 1; i < hs; i++) out[i] = true;
+          a = b;
+        }
+        air[side] = out;
+      }
+      for (let i = 0; i < n; i++) support[i] = air.L[i] && !air.R[i] ? "R" : air.R[i] && !air.L[i] ? "L" : "double";
     }
     // Accelerations are taken relative to the foot (feet) on the floor. A supporting foot does not move, so this is
     // still an inertial frame, and the camera-distance jitter shared by the whole mesh cancels (as in the sway).
@@ -541,9 +567,13 @@ export function analyzeLift(rawSamples, o) {
         const a = Math.max(0, Math.min(len, along));       // keep it between heel and toe
         return [he[0] + u[0] * a + perp[0], Math.min(he[1], to[1]), he[2] + u[2] * a + perp[2]];
       };
-      const F = Ftot[i];
-      const FL = scl(F, sL), FR = scl(F, 1 - sL);
       const copL = footCop(legs.L, pL), copR = footCop(legs.R, pR);
+      // Vertical force from the CoM acceleration; each foot's force is taken to point at the body + box CoM, which
+      // gives its front-back and side components (braking / push-off in gait) without the noisy horizontal acceleration.
+      const c = fr.comTotal;
+      const toCom = (cop, fv) => { const h = Math.max(0.3, c[1] - cop[1]); return [fv * (c[0] - cop[0]) / h, fv, fv * (c[2] - cop[2]) / h]; };
+      const FL = toCom(copL, Ftot[i][1] * sL), FR = toCom(copR, Ftot[i][1] * (1 - sL));
+      const F = add(FL, FR);
       const loads = {};
       const put = (key, M, sign) => { loads[key] = { sag: sign * dot(M, rAx) / bm, mag: norm(M) / bm }; };
       for (const [side, Fk, cop] of [["L", FL, copL], ["R", FR, copR]]) {
