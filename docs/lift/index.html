@@ -148,6 +148,16 @@
       <button data-sframe="-1">◀ 1コマ</button><button data-sframe="1">1コマ ▶</button>
       <input type="range" id="sideSeek" min="0" max="1" step="0.001" value="0" style="flex:1; min-width:160px">
     </div>
+    <h3>床の長方形（任意）：位置を実寸で求める</h3>
+    <div class="row">
+      <label class="note">長さ 1→2 (m) <input type="number" id="floorLen" min="0.1" max="50" step="0.01" placeholder="例 4" style="width:80px"></label>
+      <label class="note">幅 2→3 (m) <input type="number" id="floorWid" min="0.1" max="50" step="0.01" placeholder="例 1" style="width:80px"></label>
+      <button id="floorPick">四隅をクリック</button>
+      <button id="floorClear">消す</button>
+      <label class="note"><input type="checkbox" id="floorUse" checked> 解析に使う</label>
+      <span class="note" id="floorStatus"></span>
+    </div>
+    <p class="note">床にテープで長方形（大きさは任意）を貼って撮影した場合に使います。前面動画の上で四隅を 1→2→3→4 の順にクリックしてください（1→2 が「長さ」、2→3 が「幅」の辺）。床の面とカメラの位置・向き・焦点距離が求まり、毎フレーム足が床に着くように体の位置を合わせるので、カメラからの距離（奥行き）の誤差と高さのずれがなくなります。カメラの高さや角度を測る必要はありません。使わなければ従来どおり（身長による縮尺補正のみ）です。</p>
     <h3>イベント（側面動画を見ながら、現在の時刻で設定）</h3>
     <div class="tablewrap"><table id="evTable"></table></div>
     <p class="note">キー操作：<kbd>Space</kbd> 再生/停止、<kbd>←</kbd><kbd>→</kbd> 1コマ、<kbd>Shift</kbd>+<kbd>←</kbd><kbd>→</kbd> 1秒、<kbd>1</kbd>〜<kbd>6</kbd> 各イベントを現在時刻に設定。グラフをクリックするとその時刻へ移動します。</p>
@@ -253,6 +263,7 @@
       <li>背骨の関節を出力するモデル（mhr-body-skel.onnx）を読み込めない場合は、体幹を1つの剛体として扱い、股関節屈曲は体幹（股関節中心→肩中央）と大腿の相対角になります。</li>
       <li>L5/S1 モーメントはトップダウン法：頭部、L5/S1 より上の体幹（背骨の関節があるときは中部体幹と上部体幹の2つに分け、それぞれ背骨に沿って配置）、両上肢（de Leva 1996 の質量比）と、保持区間の箱（両手の中央から 20 cm 下に重心）について Σ(r−r<sub>L5/S1</sub>)×m(a−g)。セグメントの角運動量は無視しています。伸展モーメントが正です。</li>
       <li>時系列は2次バターワース（往復、ゼロ位相）で平滑化します。3Dモデル欄の「平滑化」で強さを選べます（なし／弱 10 Hz／中 6 Hz／強 4 Hz／最強 2 Hz、既定は中）。3D表示のメッシュ、解析値、グラフ、CSV のすべてに同じ設定が使われます。カメラからの距離の推定は姿勢より大きく揺れるため、体の位置は姿勢とは別に低めの周波数（既定 2 Hz）で平滑化しています。</li>
+      <li>床の長方形（任意）：四隅の画像上の位置と長さ・幅から、床の面と、カメラの位置・向き・焦点距離を求めます（平面の射影変換）。毎フレーム、体（大きさは身長で補正）をカメラからの視線に沿って動かし、いちばん低い足の点（つま先・かかと）が床に着く位置に置きます。焦点距離が推定器の既定値と違うときは、画像上の位置を保つよう体の向きも視線の変化分だけ回します。上方向は床面の法線、床の高さは実際の床面になるので、奥行きの誤差と、歩いて離れるときの高さのずれがなくなります。足の点がわずかに浮いている片脚立ち・つま先立ちでは、その足を床に着けるため数 cm の誤差が残ります。</li>
       <li>単眼カメラでは体の大きさとカメラからの距離を区別できません。身長を入れると、安静立位でのメッシュの身長（足底〜頭頂）が入力値に合うように、すべての位置を同じ倍率で補正します（映像上の見え方は変わらず、距離・重心移動・重心動揺・モーメントの腕の長さが補正されます）。</li>
       <li>L5/S1 は骨格の最下位の背骨関節を使います。骨格がない場合は、股関節中心と肩中心を結ぶ線上の位置（既定 0.18）で近似します。</li>
       <li>重心は推定メッシュの体積重心（密度一様）です。箱を持っている区間は、箱の重心が両手の中央から 20 cm 下（前後・左右は両手の中央）にあるとして、身体＋箱の合成重心も出します（グラフの破線、3Dの橙の点、表、CSV）。単眼カメラのためカメラからの距離（奥行き）の誤差が大きく、重心軌跡には数cmの揺れが入ります。</li>
@@ -266,9 +277,10 @@
 
 <script type="module">
   import { StsMeshEstimator, DEFAULT_MODEL_BASE } from "../stsMeshEstimator.js?v=20261204_2";
-  import { TASKS, K, SPINE_JOINTS, SPINE_NAMES, MHR70_NAMES, LOAD_JOINTS, analyzeLift, phasesOf, estimateStature } from "./liftAnalysis.js?v=20261204_10";
-  import { LiftViewer } from "./liftViewer.js?v=20261204_10";
-  import { TimePlot, drawSway } from "./liftPlot.js?v=20261204_10";
+  import { TASKS, K, SPINE_JOINTS, SPINE_NAMES, MHR70_NAMES, LOAD_JOINTS, analyzeLift, phasesOf, estimateStature } from "./liftAnalysis.js?v=20261204_11";
+  import { calibrateFloor } from "./floorCalib.js?v=20261204_11";
+  import { LiftViewer } from "./liftViewer.js?v=20261204_11";
+  import { TimePlot, drawSway } from "./liftPlot.js?v=20261204_11";
 
   const $ = (id) => document.getElementById(id);
   const front = $("front"), side = $("side"), overlay = $("overlay");
@@ -280,6 +292,9 @@
   let offset = 0;             // side time = front time + offset
   let est = null;             // { meta: {W, H, focal, fs, t0}, samples: [...], faces, meshes: [] }
   let result = null;
+  let floorPts = [];          // rectangle corners in the front video, normalised [u/W, v/H]
+  let floorPicking = false;
+  let floorCal = null;        // calibrateFloor() result with the focal length used
   let frontUrl = null, sideUrl = null;
   let busy = false;
 
@@ -491,6 +506,18 @@
     const g = c.getContext("2d");
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, W, H);
+    const vsz = videoSize();
+    if (floorPts.length && vsz) {
+      const sc = Math.min(W / vsz[0], H / vsz[1]);
+      const fx = (W - vsz[0] * sc) / 2, fy = (H - vsz[1] * sc) / 2;
+      const P2 = ([u, v]) => [fx + u * vsz[0] * sc, fy + v * vsz[1] * sc];
+      g.strokeStyle = "#facc15"; g.lineWidth = 2; g.setLineDash([6, 4]);
+      g.beginPath(); floorPts.forEach((p, i) => { const q = P2(p); if (i) g.lineTo(...q); else g.moveTo(...q); });
+      if (floorPts.length === 4) g.closePath();
+      g.stroke(); g.setLineDash([]);
+      g.font = "bold 13px sans-serif";
+      floorPts.forEach((p, i) => { const q = P2(p); g.fillStyle = "#facc15"; g.beginPath(); g.arc(...q, 4, 0, Math.PI * 2); g.fill(); g.fillStyle = "#000"; g.fillText(String(i + 1), q[0] + 6, q[1] - 6); g.fillStyle = "#facc15"; g.fillText(String(i + 1), q[0] + 5, q[1] - 7); });
+    }
     if (!est || !front.videoWidth) return;
     const dt = 1 / est.meta.fs;
     const s = est.samples[Math.round((t - est.samples[0].t) / dt)];
@@ -689,15 +716,70 @@
     return vol ? { value: Math.round(vol * heightScale() ** 3 * 1000 * 10) / 10, estimated: true } : { value: 60, estimated: true };
   }
 
+  // ---------- floor rectangle ----------
+  function videoSize() {
+    return est?.meta?.W ? [est.meta.W, est.meta.H] : front.videoWidth ? [front.videoWidth, front.videoHeight] : null;
+  }
+  const FOCAL_DIAG = 1.05;   // the estimator's default focal length (x image diagonal)
+  function updateFloor() {
+    floorCal = null;
+    const vs = videoSize();
+    const L = num("floorLen"), Wd = num("floorWid");
+    let msg = floorPicking ? `前面動画の上で角 ${floorPts.length + 1} をクリック` : floorPts.length ? `${floorPts.length}/4 点` : "未設定";
+    if (vs && floorPts.length === 4 && L > 0 && Wd > 0) {
+      const [W, H] = vs;
+      const pts = floorPts.map(([u, v]) => [u * W, v * H]);
+      const f0 = est?.meta?.focal || FOCAL_DIAG * Math.hypot(W, H);
+      const first = calibrateFloor({ pts, W, H, focal: f0, lengthM: L, widthM: Wd });
+      // focal length from the rectangle itself when the view allows it (it rarely matches the estimator's default)
+      const fr = first?.focalFromRectPx;
+      const f1 = fr && fr > 0.3 * f0 && fr < 3 * f0 ? fr : f0;
+      const cal = calibrateFloor({ pts, W, H, focal: f1, lengthM: L, widthM: Wd });
+      if (cal) {
+        floorCal = { ...cal, f0, f1 };
+        msg = `カメラの高さ ${fix(cal.cameraHeightM, 2)} m、俯角 ${fix(cal.tiltDeg, 1)}°、焦点距離 ${fix(f1, 0)} px` +
+          (f1 === f0 ? "（長方形から求められず既定値）" : `（既定値 ${fix(f0, 0)} px）`) + `、四隅のずれ ${fix(cal.reprojErrPx, 1)} px`;
+        floorCal.ok = cal.reprojErrPx <= 0.02 * Math.hypot(W, H);
+        if (!floorCal.ok) msg += `　<span class="warn">四隅が長方形として合わないため使いません。クリックの順番・位置と長さ・幅を確認してください</span>`;
+        else if (cal.reprojErrPx > 10) msg += `　<span class="warn">クリック位置か長さ・幅を確認してください</span>`;
+      } else msg = `<span class="warn">四隅の位置から床を求められません（順番・長さ・幅を確認）</span>`;
+    } else if (floorPts.length === 4) msg = "長さと幅を入れてください";
+    $("floorStatus").innerHTML = msg;
+    $("floorPick").textContent = floorPicking ? "クリック中…（やめる）" : "四隅をクリック";
+    drawOverlay(curTime());
+  }
+  $("floorPick").onclick = () => { floorPicking = !floorPicking; if (floorPicking && floorPts.length === 4) floorPts = []; updateFloor(); };
+  $("floorClear").onclick = () => { floorPts = []; floorPicking = false; updateFloor(); recompute(); };
+  for (const id of ["floorLen", "floorWid", "floorUse"]) $(id).addEventListener("change", () => { updateFloor(); recompute(); });
+  overlay.addEventListener("click", (e) => {
+    const vs = videoSize();
+    if (!floorPicking || !vs) return;
+    const r = overlay.getBoundingClientRect();
+    const [vw, vh] = vs;
+    const sc = Math.min(r.width / vw, r.height / vh);
+    const ox = (r.width - vw * sc) / 2, oy = (r.height - vh * sc) / 2;
+    const u = (e.clientX - r.left - ox) / sc / vw, v = (e.clientY - r.top - oy) / sc / vh;
+    if (u < 0 || u > 1 || v < 0 || v > 1) return;
+    floorPts.push([u, v]);
+    if (floorPts.length === 4) floorPicking = false;
+    updateFloor();
+    if (floorPts.length === 4) recompute();
+  });
+  function floorOption() {
+    if (!floorCal || !floorCal.ok || !$("floorUse").checked) return null;
+    return { n: floorCal.n, c0: floorCal.c0, f0: floorCal.f0, f1: floorCal.f1 };
+  }
+
   function recompute() {
     if (!est) { result = null; renderResults(); return; }
+    updateFloor();
     const bm = bodyMass();
     try {
       result = analyzeLift(est.samples, {
         fs: est.meta.fs, cutoffHz: num("cutoff") ?? 6, transCutoffHz: num("transCutoff") ?? 2, task, events,
         heightM: (num("height") || 0) / 100, bodyMassKg: bm.value, boxMassKg: num("boxMass") || 0,
         boxFrom: events[$("boxFrom").value], boxTo: events[$("boxTo").value],
-        sex: $("sex").value, l5Ratio: num("l5Ratio") ?? 0.18,
+        sex: $("sex").value, l5Ratio: num("l5Ratio") ?? 0.18, floor: floorOption(),
       });
       result.bodyMassEstimated = bm.estimated;
     } catch (e) {
@@ -780,7 +862,13 @@
       viewer.setResult(null);
       return;
     }
-    if (viewer.mesh) { viewer.mesh.trans = r.smoothedTrans; viewer.mesh.scale = r.scale; }
+    if (viewer.mesh) { viewer.mesh.trans = r.smoothedTrans; viewer.mesh.scale = r.scale; viewer.mesh.rot = r.meshRot; }
+    viewer.setFloorRect(r.floorUsed && floorCal ? floorCal.corners.map((p) => {
+      const { origin, fwd, up, right } = r.frame;
+      const d = [p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]];
+      const dt3 = (a) => d[0] * a[0] + d[1] * a[1] + d[2] * a[2];
+      return [dt3(fwd), dt3(up), dt3(right)];
+    }) : null);
     viewer.setResult(r);
     const T = r.frames.map((f) => f.t);
     const col = (k) => r.frames.map((f) => f[k]);
@@ -836,6 +924,7 @@
     if (r.validRatio < 0.95) warn.push(`推定に失敗したフレームが ${Math.round((1 - r.validRatio) * 100)}% あり、補間しています。`);
     if (!Number.isFinite(events.rest) || !Number.isFinite(events.flexStart)) warn.push("「安静立位」と「前屈開始」が未設定のため、座標系は最初の0.5秒で決めています。");
     if (s.boxMassKg > 0 && !(Number.isFinite(s.boxFrom) && Number.isFinite(s.boxTo))) warn.push("箱を持つ区間のイベントが未設定のため、箱の重さは計算に入っていません。");
+    if (r.floorUsed) warn.unshift(`<span style="color:var(--ok)">床の長方形で位置を補正しています（カメラの高さ ${fix(floorCal.cameraHeightM, 2)} m）。</span>`);
     const statTxt = r.statureM ? `メッシュの立位身長 ${fix(r.statureM * 100, 1)} cm` + (s.heightM ? ` → 入力身長 ${fix(s.heightM * 100, 1)} cm に合わせ縮尺 ×${fix(r.scale, 3)}` : "（身長を入れると縮尺を補正）") : "";
     $("qualityNote").innerHTML = `体重 ${fix(s.bodyMassKg, 1)} kg${r.bodyMassEstimated ? "（メッシュ体積から推定）" : ""}　${statTxt}　` +
       warn.map((w) => `<span class="warn">${w}</span>`).join(" ");
@@ -946,7 +1035,12 @@
     L.push([q("体重 (kg)"), fix(s.bodyMassKg, 1), q(r.bodyMassEstimated ? "メッシュ体積から推定" : "入力値")].join(","));
     L.push([q("箱の重さ (kg)"), s.boxMassKg, q("保持区間 開始 (s)"), fix(s.boxFrom), q("終了 (s)"), fix(s.boxTo)].join(","));
     L.push([q("性別"), q(s.sex === "female" ? "女性" : "男性")].join(","));
-    L.push([q("座標系"), q("3D座標はすべてメートル。X＝前（安静立位での体の向き）、Y＝上、Z＝右。原点＝安静立位の足首中央の真下の床。身長補正後")].join(","));
+    L.push([q("床の長方形"), ...(result.floorUsed && floorCal
+      ? [q("使用"), q("長さ (m)"), num("floorLen"), q("幅 (m)"), num("floorWid"), q("カメラの高さ (m)"), fix(floorCal.cameraHeightM, 3), q("俯角 (deg)"), fix(floorCal.tiltDeg, 2),
+         q("焦点距離 (px)"), fix(floorCal.f1, 1), q("推定器の焦点距離 (px)"), fix(floorCal.f0, 1), q("四隅のずれ (px)"), fix(floorCal.reprojErrPx, 2),
+         q("四隅 (px)"), q(floorPts.map(([u, v]) => `${fix(u * videoSize()[0], 1)} ${fix(v * videoSize()[1], 1)}`).join(" / "))]
+      : [q("未使用")])].join(","));
+    L.push([q("座標系"), q("3D座標はすべてメートル。X＝前（安静立位での体の向き）、Y＝上、Z＝右。原点＝安静立位の足首中央の真下の床。身長補正後（床の長方形を使ったときは、上＝床面の法線、床＝実際の床面）")].join(","));
     if (r.trunkOffsets) L.push([q("体幹セグメント重心の前方オフセット (m)"), q("中部体幹"), fix(r.trunkOffsets.midTrunk, 4), q("上部体幹"), fix(r.trunkOffsets.upTrunk, 4)].join(","));
     L.push([q("再計算の注記"), q("座標は平滑化後の値。平滑化を変えて計算し直すには、平滑化前のデータを含むプロジェクト（JSON）を使う。身体の重心はメッシュの体積重心で、骨格の座標からは求められないため列で出力。セグメントの質量比と重心位置は de Leva 1996、手の重心は手首から前腕長の25%先、箱の重心は両手の中央の20 cm下")].join(","));
     L.push([q("推定fps"), s.fs, q("ローパス 姿勢 (Hz)"), s.cutoffHz, q("ローパス 体の位置 (Hz)"), s.transCutoffHz, q("L5/S1比率"), s.l5Ratio].join(","));
@@ -1029,6 +1123,7 @@
     const p = {
       app: "lift3d", version: 1, task, events, offset,
       settings: { height: num("height"), bodyMass: num("bodyMass"), sex: $("sex").value, boxMass: num("boxMass"), boxFrom: $("boxFrom").value, boxTo: $("boxTo").value,
+                  floor: { pts: floorPts, lengthM: num("floorLen"), widthM: num("floorWid"), use: $("floorUse").checked },
                   anaFps: $("anaFps").value, cutoff: num("cutoff"), transCutoff: num("transCutoff"), l5Ratio: num("l5Ratio") },
       sources: { front: $("frontFile").files[0]?.name || est?.meta?.source || "", side: $("sideFile").files[0]?.name || "" },
       estimate: est ? {
@@ -1064,6 +1159,9 @@
       if (Number.isFinite(st.cutoff)) { $("cutoff").value = st.cutoff; syncSmoothingSelect(); }
       if (st.transCutoff) $("transCutoff").value = st.transCutoff;
       if (Number.isFinite(st.l5Ratio)) $("l5Ratio").value = st.l5Ratio;
+      floorPts = Array.isArray(st.floor?.pts) && st.floor.pts.length === 4 ? st.floor.pts : [];
+      $("floorLen").value = st.floor?.lengthM ?? ""; $("floorWid").value = st.floor?.widthM ?? "";
+      $("floorUse").checked = st.floor?.use !== false;
       if (p.estimate) {
         est = { meta: p.estimate.meta, faces: null, meshes: p.estimate.samples.map(() => null),
                 samples: p.estimate.samples.map((s) => ({ ...s, J: s.J ? Float32Array.from(s.J) : null, S: s.S ? Float32Array.from(s.S) : null })) };

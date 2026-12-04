@@ -2,7 +2,7 @@
  * 3D view for the lifting / carrying analyzer (Three.js r128, global THREE + THREE.OrbitControls).
  * World frame from liftAnalysis: X = forward, Y = up, Z = right, origin on the floor at the standing feet.
  */
-import { K, LOAD_JOINTS } from "./liftAnalysis.js?v=20261204_10";
+import { K, LOAD_JOINTS } from "./liftAnalysis.js?v=20261204_11";
 
 const BONES = [
   [K.lSho, K.rSho], [K.lHip, K.rHip],
@@ -93,6 +93,13 @@ export class LiftViewer {
       const a = new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0), new THREE.Vector3(), 0.5, c, 0.07, 0.045);
       a.visible = false; this.scene.add(a); return a;
     });
+
+    // taped floor rectangle (when the floor calibration is used)
+    const frGeo = new THREE.BufferGeometry();
+    frGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(5 * 3), 3));
+    this.floorRect = new THREE.Line(frGeo, new THREE.LineBasicMaterial({ color: 0xfacc15 }));
+    this.floorRect.visible = false;
+    this.scene.add(this.floorRect);
 
     this.trail = null;
     this.setView("3d");
@@ -199,6 +206,16 @@ export class LiftViewer {
     this.update(this.index);
   }
 
+  /** corners: four [x, y, z] world points of the floor rectangle, or null to hide it. */
+  setFloorRect(corners) {
+    this.floorRect.visible = !!corners;
+    if (!corners) return;
+    const a = this.floorRect.geometry.attributes.position;
+    [...corners, corners[0]].forEach((p, k) => a.array.set([p[0], p[1] + 0.002, p[2]], k * 3));
+    a.needsUpdate = true;
+    this.floorRect.geometry.computeBoundingSphere();
+  }
+
   setVisible(key, on) {
     this.show[key] = on;
     if (key === "trail" && this.trail) this.trail.visible = on;
@@ -275,8 +292,11 @@ export class LiftViewer {
         const tx = T[0][i] - origin[0], ty = T[1][i] - origin[1], tz = T[2][i] - origin[2];
         const out = this.bodyMesh.geometry.attributes.position.array;
         const sc = 0.001 * (this.mesh.scale || 1);   // mm -> m, times the height scale
+        const R = this.mesh.rot && this.mesh.rot[i];  // floor calibration: turn of the viewing ray
         for (let k = 0; k < v.length; k += 3) {
-          const x = v[k] * sc + tx, y = v[k + 1] * sc + ty, z = v[k + 2] * sc + tz;
+          let px = v[k] * sc, py = v[k + 1] * sc, pz = v[k + 2] * sc;
+          if (R) { const qx = R[0][0] * px + R[0][1] * py + R[0][2] * pz, qy = R[1][0] * px + R[1][1] * py + R[1][2] * pz; pz = R[2][0] * px + R[2][1] * py + R[2][2] * pz; px = qx; py = qy; }
+          const x = px + tx, y = py + ty, z = pz + tz;
           out[k] = x * fwd[0] + y * fwd[1] + z * fwd[2];
           out[k + 1] = x * up[0] + y * up[1] + z * up[2];
           out[k + 2] = x * right[0] + y * right[1] + z * right[2];

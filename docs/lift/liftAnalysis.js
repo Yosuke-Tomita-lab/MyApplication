@@ -146,6 +146,9 @@ const MPT_COM_FROM_TOP = 0.4502, UPT_COM_FROM_TOP = 0.5066;
 /** Shares of the trunk inclination are given once the upper trunk has inclined at least this much (deg). */
 const MIN_INCLINATION_FOR_SHARE = 30;
 
+/** Foot keypoints used for floor contact: big toe, small toe, heel (left, right). */
+const FOOT_POINTS = [15, 16, 17, 18, 19, 20];
+
 // ---------- small vector helpers ----------
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -157,6 +160,14 @@ const unit = (a) => { const n = norm(a) || 1; return [a[0] / n, a[1] / n, a[2] /
 const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
 const lerp = (a, b, f) => [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
 const DEG = 180 / Math.PI;
+/** Rotation matrix (row-major 3x3) turning unit vector a onto unit vector b. */
+const rotBetween = (a, b) => {
+  const v = cross(a, b), c = dot(a, b), k = 1 / (1 + c);
+  return [[1 - (v[1] * v[1] + v[2] * v[2]) * k, -v[2] + v[0] * v[1] * k, v[1] + v[0] * v[2] * k],
+          [v[2] + v[0] * v[1] * k, 1 - (v[0] * v[0] + v[2] * v[2]) * k, -v[0] + v[1] * v[2] * k],
+          [-v[1] + v[0] * v[2] * k, v[0] + v[1] * v[2] * k, 1 - (v[0] * v[0] + v[1] * v[1]) * k]];
+};
+const mulR = (R, p) => [R[0][0] * p[0] + R[0][1] * p[1] + R[0][2] * p[2], R[1][0] * p[0] + R[1][1] * p[1] + R[1][2] * p[2], R[2][0] * p[0] + R[2][1] * p[1] + R[2][2] * p[2]];
 
 // ---------- signal processing ----------
 /** Linear interpolation over NaN values (ends take the nearest valid value). Returns a new array. */
@@ -239,7 +250,27 @@ export function analyzeLift(rawSamples, o) {
   // standing quietly) keeps the image identical and fixes distances, CoM displacement, sway and moment arms.
   const stature = estimateStature(rawSamples, times, events);
   const scale = o.heightM > 0 && stature ? o.heightM / stature : 1;
-  const samples = scale === 1 ? rawSamples : rawSamples.map((s) => ({
+  // With a floor calibration (taped rectangle), the distance from the camera comes from the floor instead: each frame
+  // the body (its size set by the height) is moved along the camera ray through its root until the lowest foot
+  // point touches the floor. The rectangle also gives the focal length; the body, estimated with the estimator's
+  // focal f0, keeps its pixel position and is turned by the change in the viewing ray.
+  const fl = o.floor && o.floor.n && o.floor.c0 > 0 && o.floor.f0 > 0 && o.floor.f1 > 0 ? o.floor : null;
+  const meshRot = fl ? new Array(rawSamples.length).fill(null) : null;
+  const samples = fl ? rawSamples.map((s, i) => {
+    if (!s.trans || !s.J) return s;
+    const T = s.trans;
+    const d0 = unit(T);
+    const d1 = unit([T[0] * fl.f0 / fl.f1, T[1] * fl.f0 / fl.f1, T[2]]);
+    const R = rotBetween(d0, d1);
+    meshRot[i] = R;
+    const loc = (p) => scl(mulR(R, sub(p, T)), scale);
+    let minH = Infinity;
+    for (const k of FOOT_POINTS) minH = Math.min(minH, dot(fl.n, loc([s.J[k * 3], s.J[k * 3 + 1], s.J[k * 3 + 2]])));
+    const kk = -(fl.c0 + minH) / dot(fl.n, d1);
+    const T1 = scl(d1, kk);
+    const map = (arr) => { const out = new Float32Array(arr.length); for (let j = 0; j < arr.length; j += 3) out.set(add(T1, loc([arr[j], arr[j + 1], arr[j + 2]])), j); return out; };
+    return { ...s, J: map(s.J), S: s.S ? map(s.S) : null, com: s.com ? add(T1, loc(s.com)) : null, trans: T1 };
+  }) : scale === 1 ? rawSamples : rawSamples.map((s) => ({
     ...s,
     J: s.J ? Float32Array.from(s.J, (v) => v * scale) : null,
     com: s.com ? s.com.map((v) => v * scale) : null,
@@ -290,7 +321,7 @@ export function analyzeLift(rawSamples, o) {
     ankSum = add(ankSum, ank);
     cnt++;
   }
-  const up = unit(upSum);
+  const up = fl ? fl.n : unit(upSum);
   const left0 = sub(leftSum, scl(up, dot(leftSum, up)));
   const fwd = unit(cross(left0, up));
   const right = unit(cross(fwd, up));
@@ -299,7 +330,7 @@ export function analyzeLift(rawSamples, o) {
   for (let i = qr[0]; i <= qr[1]; i++) {
     for (const k of [K.lHeel, K.rHeel, K.lToe, K.rToe, K.lAnk, K.rAnk]) minFoot = Math.min(minFoot, dot(jc(k, i), up));
   }
-  const origin = sub(ankMean, scl(up, dot(ankMean, up) - minFoot));
+  const origin = fl ? sub(ankMean, scl(up, dot(ankMean, up) + fl.c0)) : sub(ankMean, scl(up, dot(ankMean, up) - minFoot));
   const toWorld = (p) => { const d = sub(p, origin); return [dot(d, fwd), dot(d, up), dot(d, right)]; };
   const rotate = (d) => [dot(d, fwd), dot(d, up), dot(d, right)];
   const frame = { origin, fwd, up, right };
@@ -673,7 +704,7 @@ export function analyzeLift(rawSamples, o) {
     validRatio: validCount / n,
     scale, statureM: stature, hasSpine, trunkOffsets: segPos.trunkOffsets || null,
     settings: { fs, heightM: o.heightM > 0 ? o.heightM : null, cutoffHz: o.cutoffHz, transCutoffHz: transFc, bodyMassKg: bm, boxMassKg: boxMass, boxFrom: o.boxFrom, boxTo: o.boxTo, sex, l5Ratio },
-    smoothedTrans: transCols,
+    smoothedTrans: transCols, meshRot, floorUsed: !!fl,
   };
 }
 
