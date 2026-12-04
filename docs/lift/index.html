@@ -1,0 +1,820 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>持ち上げ・運搬 3D解析</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+  <style>
+    :root {
+      --bg: #f1f5f9; --card: #ffffff; --fg: #0f172a; --muted: #64748b; --line: #e2e8f0; --grid: #e2e8f0;
+      --accent: #4f46e5; --accent-weak: #eef2ff; --ok: #16a34a; --warn: #b45309;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #0b1120; --card: #111827; --fg: #e5e7eb; --muted: #94a3b8; --line: #1f2937; --grid: #1f2937;
+              --accent: #818cf8; --accent-weak: #1e1b4b; }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; background: var(--bg); color: var(--fg); font-size: 14px; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 10; }
+    header h1 { font-size: 17px; margin: 0; }
+    header a { color: var(--accent); font-size: 13px; }
+    main { max-width: 1400px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; }
+    section.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+    h2 { font-size: 15px; margin: 0 0 10px; }
+    h3 { font-size: 13px; margin: 12px 0 6px; color: var(--muted); }
+    .grid { display: grid; gap: 12px; }
+    .g2 { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+    .g3 { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+    label.f { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+    input, select, button { font: inherit; color: inherit; }
+    input[type=number], input[type=text], select { padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+    input[type=number] { width: 100%; }
+    button { padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); cursor: pointer; }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+    .seg label { padding: 6px 12px; cursor: pointer; }
+    .seg input { display: none; }
+    .seg label:has(input:checked) { background: var(--accent); color: #fff; }
+    .note { font-size: 12px; color: var(--muted); line-height: 1.6; }
+    .vids { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+    .vbox { position: relative; background: #000; border-radius: 8px; overflow: hidden; aspect-ratio: 16 / 9; }
+    .vbox video, .vbox canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+    .vbox .tag { position: absolute; left: 8px; top: 6px; color: #fff; font-size: 12px; background: rgba(0,0,0,.5); padding: 2px 6px; border-radius: 4px; }
+    .vbox .empty { position: absolute; inset: 0; display: grid; place-items: center; color: #94a3b8; font-size: 13px; }
+    input[type=range] { width: 100%; }
+    .clock { font-variant-numeric: tabular-nums; font-weight: 600; }
+    table { border-collapse: collapse; width: 100%; font-size: 13px; }
+    th, td { border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: right; white-space: nowrap; }
+    th:first-child, td:first-child { text-align: left; }
+    th { color: var(--muted); font-weight: 500; }
+    .tablewrap { overflow-x: auto; }
+    .ev-set { color: var(--ok); font-weight: 600; }
+    .ev-unset { color: var(--muted); }
+    #viewer { height: 440px; border-radius: 8px; overflow: hidden; }
+    .plot { width: 100%; height: 220px; display: block; cursor: crosshair; }
+    #swayPlot { width: 100%; height: 260px; display: block; }
+    .progress { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; }
+    .progress > div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+    .readout { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+    .readout div { background: var(--bg); border-radius: 8px; padding: 6px 8px; }
+    .readout b { display: block; font-size: 16px; font-variant-numeric: tabular-nums; }
+    .readout span { font-size: 11px; color: var(--muted); }
+    kbd { border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; font-size: 11px; }
+    .warn { color: var(--warn); }
+  </style>
+</head>
+<body>
+<header>
+  <h1>持ち上げ・運搬 3D解析</h1>
+  <a href="../">立ち座り解析アプリへ</a>
+</header>
+<main>
+  <!-- 1. 設定 -->
+  <section class="card">
+    <h2>1. 課題と動画</h2>
+    <div class="grid g3">
+      <div>
+        <div class="f" style="font-size:12px;color:var(--muted);margin-bottom:4px">課題</div>
+        <div class="seg" id="taskSeg">
+          <label><input type="radio" name="task" value="lift" checked>前屈（持ち上げ）</label>
+          <label><input type="radio" name="task" value="carry">運搬</label>
+        </div>
+      </div>
+      <label class="f">前面（斜め前方）動画：メッシュ推定に使用<input type="file" id="frontFile" accept="video/*"></label>
+      <label class="f">側面動画：イベント付けのみに使用<input type="file" id="sideFile" accept="video/*"></label>
+    </div>
+    <h3>被験者・荷物</h3>
+    <div class="grid g3">
+      <label class="f">体重 (kg)<input type="number" id="bodyMass" min="20" max="200" step="0.1" placeholder="未入力ならメッシュ体積から推定"></label>
+      <label class="f">性別（身体部分係数 de Leva）<select id="sex"><option value="male">男性</option><option value="female">女性</option></select></label>
+      <label class="f">箱の重さ (kg)<input type="number" id="boxMass" min="0" max="100" step="0.1" value="0"></label>
+      <label class="f">箱を持っている区間（開始）<select id="boxFrom"></select></label>
+      <label class="f">箱を持っている区間（終了）<select id="boxTo"></select></label>
+    </div>
+    <details style="margin-top:10px">
+      <summary class="note">解析の詳細設定</summary>
+      <div class="grid g3" style="margin-top:8px">
+        <label class="f">推定のフレームレート (fps)<select id="anaFps"><option>10</option><option>15</option><option selected>30</option><option>60</option></select></label>
+        <label class="f">ローパスフィルタ：姿勢 (Hz)<input type="number" id="cutoff" min="1" max="20" step="0.5" value="6"></label>
+        <label class="f">ローパスフィルタ：体の位置 (Hz)<input type="number" id="transCutoff" min="0.5" max="20" step="0.5" value="2"></label>
+        <label class="f">L5/S1 の位置（股関節中心→肩中心の比率）<input type="number" id="l5Ratio" min="0" max="0.5" step="0.01" value="0.18"></label>
+        <label class="f">メッシュの保持<select id="keepMesh"><option value="1" selected>保持する（3D表示用）</option><option value="0">保持しない（メモリ節約）</option></select></label>
+      </div>
+    </details>
+    <div class="row" style="margin-top:12px">
+      <button class="primary" id="runBtn" disabled>メッシュ推定を開始</button>
+      <label class="note"><input type="checkbox" id="rangeOnly" checked> イベントを先に付けた場合は「安静立位−0.5秒」〜「最後のイベント＋0.5秒」だけを推定</label>
+    </div>
+    <div style="margin-top:8px"><div class="progress"><div id="progBar"></div></div><div class="note" id="progText">前面動画を選択してください。初回はモデル（約140MB）をダウンロードします。</div></div>
+    <div class="row" style="margin-top:8px">
+      <button id="saveProject">プロジェクト保存 (JSON)</button>
+      <label class="note">プロジェクト読込 <input type="file" id="loadProject" accept=".json,application/json"></label>
+    </div>
+    <p class="note">動画は外部に送信されず、すべてこのブラウザ内で処理されます。保存したプロジェクトには推定結果（関節と重心）とイベントが入り、メッシュは入りません。</p>
+  </section>
+
+  <!-- 2. 動画とイベント -->
+  <section class="card">
+    <h2>2. 動画の同期とイベント付け</h2>
+    <div class="vids">
+      <div class="vbox"><video id="front" playsinline muted preload="auto"></video><canvas id="overlay"></canvas><span class="tag">前面</span><div class="empty" id="frontEmpty">前面動画 未読み込み</div></div>
+      <div class="vbox"><video id="side" playsinline muted preload="auto"></video><span class="tag">側面</span><div class="empty" id="sideEmpty">側面動画 未読み込み</div></div>
+    </div>
+    <input type="range" id="seek" min="0" max="1" step="0.001" value="0" style="margin-top:8px">
+    <div class="row">
+      <button id="playBtn">▶ 再生</button>
+      <button data-step="-1">−1秒</button>
+      <button data-frame="-1">◀ 1コマ</button>
+      <button data-frame="1">1コマ ▶</button>
+      <button data-step="1">＋1秒</button>
+      <label class="note">速度 <select id="rate"><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option></select></label>
+      <label class="note">コマ送りfps <input type="number" id="stepFps" value="30" min="1" max="240" style="width:70px"></label>
+      <span class="clock" id="clock">前面 0.000 s ／ 側面 0.000 s</span>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <label class="note">側面 − 前面 の時刻差 (秒) <input type="number" id="offset" step="0.001" value="0" style="width:100px"></label>
+      <label class="note"><input type="checkbox" id="unlockSide"> 側面だけ動かす（同期合わせ）</label>
+      <button id="syncHere" disabled>この位置で同期</button>
+      <span class="note">トライアル分割ツールで切り出した動画なら時刻差は 0 のままで構いません。</span>
+    </div>
+    <div class="row" id="sideOnlyCtl" style="margin-top:6px; display:none">
+      <span class="note">側面：</span>
+      <button data-sframe="-1">◀ 1コマ</button><button data-sframe="1">1コマ ▶</button>
+      <input type="range" id="sideSeek" min="0" max="1" step="0.001" value="0" style="flex:1; min-width:160px">
+    </div>
+    <h3>イベント（側面動画を見ながら、現在の時刻で設定）</h3>
+    <div class="tablewrap"><table id="evTable"></table></div>
+    <p class="note">キー操作：<kbd>Space</kbd> 再生/停止、<kbd>←</kbd><kbd>→</kbd> 1コマ、<kbd>Shift</kbd>+<kbd>←</kbd><kbd>→</kbd> 1秒、<kbd>1</kbd>〜<kbd>6</kbd> 各イベントを現在時刻に設定。グラフをクリックするとその時刻へ移動します。</p>
+  </section>
+
+  <!-- 3. 3D -->
+  <section class="card">
+    <h2>3. 3Dモデル</h2>
+    <div class="row" style="margin-bottom:8px">
+      <div class="seg" id="viewSeg">
+        <label><input type="radio" name="view" value="3d" checked>3D</label>
+        <label><input type="radio" name="view" value="side">側方</label>
+        <label><input type="radio" name="view" value="front">前方</label>
+        <label><input type="radio" name="view" value="top">上方</label>
+      </div>
+      <label class="note"><input type="checkbox" id="showMesh" checked> メッシュ</label>
+      <label class="note"><input type="checkbox" id="showSkel" checked> 骨格</label>
+      <label class="note"><input type="checkbox" id="showTrail" checked> 重心軌跡</label>
+      <span class="note">赤：重心（床への投影つき）　黄：L5/S1 と体幹線　緑：箱</span>
+    </div>
+    <div class="grid g2">
+      <div id="viewer"></div>
+      <div>
+        <div class="readout" id="readout"></div>
+        <p class="note" id="phaseNow"></p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. グラフ -->
+  <section class="card">
+    <h2>4. 時系列</h2>
+    <div class="grid g2">
+      <div><h3>体幹前傾角・側屈角 (°)</h3><canvas class="plot" id="plotTrunk"></canvas></div>
+      <div><h3>股関節・膝関節 屈曲角 (°)</h3><canvas class="plot" id="plotJoints"></canvas></div>
+      <div><h3>L5/S1 モーメント (Nm)</h3><canvas class="plot" id="plotMoment"></canvas></div>
+      <div><h3>重心位置 (m)：前後・左右は安静立位の足部中央から、上下は床から</h3><canvas class="plot" id="plotCom"></canvas></div>
+    </div>
+  </section>
+
+  <!-- 5. 結果 -->
+  <section class="card">
+    <h2>5. 結果</h2>
+    <div class="row" style="margin-bottom:8px"><button class="primary" id="csvBtn" disabled>CSV 出力</button><span class="note" id="qualityNote"></span></div>
+    <h3>各相の所要時間とピーク値</h3>
+    <div class="tablewrap"><table id="phaseTable"></table></div>
+    <h3>イベント時点の値</h3>
+    <div class="tablewrap"><table id="eventTable"></table></div>
+    <div class="grid g2" style="margin-top:8px">
+      <div><h3>重心動揺（安静立位〜前屈開始、足首中央に対する重心）</h3><div class="tablewrap"><table id="swayTable"></table></div></div>
+      <div><h3>重心動揺の軌跡と95%信頼楕円（上＝前方、右＝右側）</h3><canvas id="swayPlot"></canvas></div>
+    </div>
+    <h3>計算方法と注意</h3>
+    <ul class="note">
+      <li>メッシュは InstantHMR（medium、研究用・非商用ライセンス）で1フレームずつ推定し、立ち座り解析アプリと同じエンジンを使います。</li>
+      <li>座標系は「安静立位」の区間で決めます。上方向＝足首中央→肩中央の平均、前方＝骨盤の向き、原点＝足部中央の床面。関節角は毎フレームの骨盤の向きで決まる矢状面への投影角です（運搬で向きを変えても矢状面を保ちます）。</li>
+      <li>体幹前傾角＝L5/S1→肩中央の線の鉛直からの角度。股関節屈曲＝体幹（股関節中心→肩中央）と大腿の相対角。膝関節屈曲＝大腿と下腿の相対角。</li>
+      <li>L5/S1 モーメントはトップダウン法：頭部、L5/S1 より上の体幹、両上肢（de Leva 1996 の質量比）と、保持区間の箱（両手の中央に作用）について Σ(r−r<sub>L5/S1</sub>)×m(a−g)。セグメントの角運動量は無視しています。伸展モーメントが正です。</li>
+      <li>時系列は2次バターワース（往復、ゼロ位相）で平滑化します。カメラからの距離の推定は姿勢より大きく揺れるため、体の位置は姿勢とは別に低めの周波数（既定 2 Hz）で平滑化しています。</li>
+      <li>L5/S1 は股関節中心と肩中心を結ぶ線上の位置（既定 0.18）で近似しています。後方へのずれは考慮していません。</li>
+      <li>重心は推定メッシュの体積重心（密度一様）です。単眼カメラのためカメラからの距離（奥行き）の誤差が大きく、重心軌跡には数cmの揺れが入ります。</li>
+      <li>重心動揺は、重心を同じメッシュの足首中央に対する位置で計算し、この距離の誤差を打ち消しています（安静立位では足は動かないため）。それでも数mm単位の推定ノイズを含むので、条件間の比較に使い、絶対値の解釈には注意してください。</li>
+    </ul>
+  </section>
+</main>
+
+<script type="module">
+  import { StsMeshEstimator, DEFAULT_MODEL_BASE } from "../stsMeshEstimator.js?v=20261126_12";
+  import { TASKS, K, analyzeLift, phasesOf } from "./liftAnalysis.js?v=20261204_1";
+  import { LiftViewer } from "./liftViewer.js?v=20261204_1";
+  import { TimePlot, drawSway } from "./liftPlot.js?v=20261204_1";
+
+  const $ = (id) => document.getElementById(id);
+  const front = $("front"), side = $("side"), overlay = $("overlay");
+  const params = new URLSearchParams(location.search);
+
+  // ---------- state ----------
+  let task = "lift";
+  let events = {};            // key -> front time (s)
+  let offset = 0;             // side time = front time + offset
+  let est = null;             // { meta: {W, H, focal, fs, t0}, samples: [...], faces, meshes: [] }
+  let result = null;
+  let frontUrl = null, sideUrl = null;
+  let busy = false;
+
+  const fix = (v, d = 3) => (Number.isFinite(v) ? v.toFixed(d) : "");
+  const num = (id) => { const v = parseFloat($(id).value); return Number.isFinite(v) ? v : null; };
+  const eventDefs = () => TASKS[task].events;
+
+  // ---------- task / events ----------
+  function fillBoxSelects() {
+    const defs = eventDefs();
+    const prevFrom = $("boxFrom").value, prevTo = $("boxTo").value;
+    for (const id of ["boxFrom", "boxTo"]) $(id).innerHTML = defs.map((e) => `<option value="${e.key}">${e.label}</option>`).join("");
+    $("boxFrom").value = defs.some((e) => e.key === prevFrom) ? prevFrom : "bottom";
+    $("boxTo").value = defs.some((e) => e.key === prevTo) ? prevTo : defs[defs.length - 1].key;
+  }
+
+  function renderEventTable() {
+    const defs = eventDefs();
+    const rows = defs.map((e, i) => {
+      const t = events[e.key];
+      const set = Number.isFinite(t);
+      return `<tr>
+        <td><kbd>${i + 1}</kbd> ${e.label}</td>
+        <td class="${set ? "ev-set" : "ev-unset"}">${set ? fix(t) + " s" : "未設定"}</td>
+        <td class="note">${set ? "側面 " + fix(t + offset) + " s" : ""}</td>
+        <td><button data-evset="${e.key}">現在時刻に設定</button> <button data-evgo="${e.key}" ${set ? "" : "disabled"}>移動</button> <button data-evclr="${e.key}" ${set ? "" : "disabled"}>消去</button></td>
+      </tr>`;
+    });
+    const ph = phasesOf(task, events).map((p) => `${p.label} ${Number.isFinite(p.t0) && Number.isFinite(p.t1) ? fix(p.t1 - p.t0, 2) + "s" : "—"}`);
+    $("evTable").innerHTML = `<tr><th>イベント</th><th>前面の時刻</th><th>側面の時刻</th><th></th></tr>${rows.join("")}
+      <tr><td colspan="4" class="note">所要時間：${ph.join("　")}</td></tr>`;
+    const order = defs.map((e) => events[e.key]).filter(Number.isFinite);
+    const sorted = order.every((v, i) => i === 0 || v >= order[i - 1]);
+    if (!sorted) $("evTable").insertAdjacentHTML("beforeend", `<tr><td colspan="4" class="warn">イベントの順序が時刻の順になっていません。</td></tr>`);
+  }
+
+  function setEvent(key, t) {
+    if (t === null) delete events[key]; else events[key] = Math.round(t * 1000) / 1000;
+    renderEventTable();
+    recompute();
+  }
+
+  $("evTable").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    if (b.dataset.evset) setEvent(b.dataset.evset, front.currentTime);
+    if (b.dataset.evgo) seekTo(events[b.dataset.evgo]);
+    if (b.dataset.evclr) setEvent(b.dataset.evclr, null);
+  });
+
+  $("taskSeg").addEventListener("change", (e) => {
+    task = e.target.value;
+    const keys = new Set(eventDefs().map((d) => d.key));
+    for (const k of Object.keys(events)) if (!keys.has(k)) delete events[k];
+    fillBoxSelects(); renderEventTable(); recompute();
+  });
+
+  // ---------- video loading & sync ----------
+  function loadVideo(el, file, emptyId) {
+    if (!file) return null;
+    const url = URL.createObjectURL(file);
+    el.src = url;
+    $(emptyId).style.display = "none";
+    return url;
+  }
+  $("frontFile").onchange = (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    // A front video chosen after loading a saved project (same file name) keeps the loaded estimate.
+    const keep = est && est.meta.source === f.name;
+    if (frontUrl) URL.revokeObjectURL(frontUrl);
+    frontUrl = loadVideo(front, f, "frontEmpty");
+    if (!keep) { est = null; result = null; refreshAll(); }
+    $("runBtn").disabled = false;
+    $("progText").textContent = `前面動画：${f.name}`;
+  };
+  $("sideFile").onchange = (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    if (sideUrl) URL.revokeObjectURL(sideUrl);
+    sideUrl = loadVideo(side, f, "sideEmpty");
+    $("syncHere").disabled = false;
+    side.addEventListener("loadedmetadata", () => syncSide(true), { once: true });
+  };
+
+  function syncSide(force = false) {
+    if (!side.src || $("unlockSide").checked) return;
+    const t = front.currentTime + offset;
+    const dur = side.duration || Infinity;
+    const target = Math.max(0, Math.min(dur, t));
+    if (force || Math.abs(side.currentTime - target) > (front.paused ? 0.001 : 0.08)) side.currentTime = target;
+  }
+
+  $("offset").onchange = () => { offset = num("offset") || 0; syncSide(true); renderEventTable(); updateClock(); };
+  $("unlockSide").onchange = () => {
+    const on = $("unlockSide").checked;
+    $("sideOnlyCtl").style.display = on ? "flex" : "none";
+    if (on) front.pause(), side.pause();
+    else syncSide(true);
+  };
+  $("syncHere").onclick = () => {
+    offset = Math.round((side.currentTime - front.currentTime) * 1000) / 1000;
+    $("offset").value = offset;
+    $("unlockSide").checked = false;
+    $("sideOnlyCtl").style.display = "none";
+    syncSide(true); renderEventTable(); updateClock();
+  };
+  $("sideSeek").oninput = () => { if (side.duration) side.currentTime = $("sideSeek").value * side.duration; updateClock(); };
+  document.querySelectorAll("[data-sframe]").forEach((b) => b.onclick = () => {
+    side.currentTime = Math.max(0, side.currentTime + Number(b.dataset.sframe) / (num("stepFps") || 30));
+    updateClock();
+  });
+
+  function seekTo(t) {
+    if (!front.duration) return;
+    front.currentTime = Math.max(0, Math.min(front.duration, t));
+    syncSide(true);
+    onTime();
+  }
+  $("seek").oninput = () => { if (front.duration) seekTo($("seek").value * front.duration); };
+  document.querySelectorAll("[data-step]").forEach((b) => b.onclick = () => seekTo(front.currentTime + Number(b.dataset.step)));
+  document.querySelectorAll("[data-frame]").forEach((b) => b.onclick = () => seekTo(front.currentTime + Number(b.dataset.frame) / (num("stepFps") || 30)));
+  $("rate").onchange = () => { front.playbackRate = side.playbackRate = Number($("rate").value); };
+
+  function togglePlay() {
+    if (!front.src) return;
+    if (front.paused) {
+      front.playbackRate = side.playbackRate = Number($("rate").value);
+      syncSide(true);
+      front.play();
+      if (side.src && !$("unlockSide").checked) side.play().catch(() => {});
+    } else {
+      front.pause(); side.pause(); syncSide(true);
+    }
+  }
+  $("playBtn").onclick = togglePlay;
+  front.addEventListener("play", () => $("playBtn").textContent = "❚❚ 停止");
+  front.addEventListener("pause", () => { $("playBtn").textContent = "▶ 再生"; side.pause(); });
+  front.addEventListener("seeked", onTime);
+  front.addEventListener("loadedmetadata", onTime);
+
+  function tick() {
+    if (!front.paused) { syncSide(); onTime(); }
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+
+  document.addEventListener("keydown", (e) => {
+    if (e.target.closest("input, select, textarea")) return;
+    if (e.code === "Space") { e.preventDefault(); togglePlay(); }
+    else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      const dir = e.key === "ArrowLeft" ? -1 : 1;
+      seekTo(front.currentTime + (e.shiftKey ? dir : dir / (num("stepFps") || 30)));
+    } else if (/^[1-6]$/.test(e.key)) {
+      const d = eventDefs()[Number(e.key) - 1];
+      if (d) setEvent(d.key, front.currentTime);
+    }
+  });
+
+  function updateClock() {
+    $("clock").textContent = `前面 ${fix(front.currentTime)} s ／ 側面 ${side.src ? fix(side.currentTime) + " s" : "—"}`;
+    if (side.duration) $("sideSeek").value = side.currentTime / side.duration;
+  }
+
+  // ---------- per-frame display ----------
+  function nearestIndex(t) {
+    if (!result) return -1;
+    const f = result.frames;
+    const dt = 1 / est.meta.fs;
+    const i = Math.round((t - f[0].t) / dt);
+    return Math.max(0, Math.min(f.length - 1, i));
+  }
+
+  function onTime() {
+    const t = front.currentTime;
+    if (front.duration) $("seek").value = t / front.duration;
+    updateClock();
+    for (const p of plots) p.setCursor(t);
+    drawOverlay(t);
+    const i = nearestIndex(t);
+    if (i >= 0) { viewer.update(i); updateReadout(i); }
+  }
+
+  function drawOverlay(t) {
+    const c = overlay;
+    const W = c.clientWidth, H = c.clientHeight;
+    const dpr = window.devicePixelRatio || 1;
+    if (c.width !== Math.round(W * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+    const g = c.getContext("2d");
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, W, H);
+    if (!est || !front.videoWidth) return;
+    const dt = 1 / est.meta.fs;
+    const s = est.samples[Math.round((t - est.samples[0].t) / dt)];
+    if (!s || !s.ok || Math.abs(s.t - t) > dt) return;
+    const { W: vw, H: vh, focal } = est.meta;
+    const scale = Math.min(W / vw, H / vh);
+    const ox = (W - vw * scale) / 2, oy = (H - vh * scale) / 2;
+    const P = (k) => {
+      const X = s.J[k * 3], Y = s.J[k * 3 + 1], Z = s.J[k * 3 + 2];
+      return [ox + (focal * X / Z + vw / 2) * scale, oy + (focal * Y / Z + vh / 2) * scale];
+    };
+    const bones = [[K.lSho, K.rSho], [K.lHip, K.rHip], [K.lSho, K.lHip], [K.rSho, K.rHip], [K.lSho, K.lElb], [K.lElb, K.lWri],
+      [K.rSho, K.rElb], [K.rElb, K.rWri], [K.lHip, K.lKnee], [K.lKnee, K.lAnk], [K.rHip, K.rKnee], [K.rKnee, K.rAnk],
+      [K.lAnk, K.lToe], [K.rAnk, K.rToe], [K.lAnk, K.lHeel], [K.rAnk, K.rHeel]];
+    g.lineWidth = 2.5;
+    for (const [a, b] of bones) {
+      const left = [K.lSho, K.lElb, K.lWri, K.lHip, K.lKnee, K.lAnk].includes(b) || [K.lToe, K.lHeel].includes(b);
+      g.strokeStyle = a === K.lSho && b === K.rSho || a === K.lHip && b === K.rHip ? "#e2e8f0" : left ? "#38bdf8" : "#f97316";
+      const p = P(a), q = P(b);
+      g.beginPath(); g.moveTo(...p); g.lineTo(...q); g.stroke();
+    }
+    if (s.com) {
+      const Z = s.com[2];
+      const x = ox + (focal * s.com[0] / Z + vw / 2) * scale, y = oy + (focal * s.com[1] / Z + vh / 2) * scale;
+      g.fillStyle = "#ef4444"; g.beginPath(); g.arc(x, y, 5, 0, Math.PI * 2); g.fill();
+    }
+  }
+
+  function updateReadout(i) {
+    const f = result.frames[i];
+    const bm = result.settings.bodyMassKg;
+    const items = [
+      ["体幹前傾角", fix(f.trunkFlex, 1) + "°"],
+      ["体幹側屈角", fix(f.trunkLat, 1) + "°"],
+      ["股関節屈曲 左/右", `${fix(f.hipFlexL, 0)} / ${fix(f.hipFlexR, 0)}°`],
+      ["膝関節屈曲 左/右", `${fix(f.kneeFlexL, 0)} / ${fix(f.kneeFlexR, 0)}°`],
+      ["L5/S1 伸展モーメント", `${fix(f.mExt, 0)} Nm`],
+      ["同 体重あたり", `${fix(f.mExt / bm, 2)} Nm/kg`],
+      ["手とL5/S1の水平距離", `${fix(f.gripDistH * 100, 0)} cm`],
+      ["重心の高さ", `${fix(f.com[1], 3)} m`],
+    ];
+    $("readout").innerHTML = items.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join("");
+    const ph = result.phases.find((p) => Number.isFinite(p.t0) && Number.isFinite(p.t1) && f.t >= p.t0 && f.t < p.t1);
+    $("phaseNow").textContent = `${fix(f.t)} s　${ph ? "相：" + ph.label : ""}${f.holding ? "　箱を保持中" : ""}${f.ok ? "" : "　（このフレームは推定に失敗、前後から補間）"}`;
+  }
+
+  // ---------- estimation ----------
+  let estimator = null;
+  function seekVideo(v, t) {
+    return new Promise((resolve) => {
+      let done = false;
+      const fin = () => { if (!done) { done = true; v.removeEventListener("seeked", fin); resolve(); } };
+      v.addEventListener("seeked", fin);
+      v.currentTime = t;
+      setTimeout(fin, 3000);
+    });
+  }
+
+  $("runBtn").onclick = async () => {
+    if (busy || !frontUrl) return;
+    busy = true;
+    $("runBtn").disabled = true;
+    front.pause(); side.pause();
+    const prog = (frac, text) => { $("progBar").style.width = `${Math.round(frac * 100)}%`; $("progText").textContent = text; };
+    try {
+      if (!estimator) {
+        estimator = new StsMeshEstimator({
+          modelBaseUrl: params.get("model") || DEFAULT_MODEL_BASE,
+          onProgress: (p) => {
+            if (p.stage === "download" && p.total > 0) prog(p.loaded / p.total, `モデルを読み込み中… ${Math.round(p.loaded / p.total * 100)}%（初回のみ）`);
+            else if (p.stage === "session") prog(1, "推論エンジンを準備中…");
+          },
+        });
+      }
+      let backend = await estimator.init({ preferWebGpu: params.get("cpu") !== "1" });
+      estimator.resetTracking();
+
+      const v = document.createElement("video");
+      v.muted = true; v.playsInline = true; v.preload = "auto"; v.src = frontUrl;
+      await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = () => rej(new Error("前面動画を読み込めません")); });
+      const W = v.videoWidth, H = v.videoHeight;
+      const canvas = document.createElement("canvas");
+      canvas.width = W; canvas.height = H;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      const fs = Number($("anaFps").value);
+      const keepMesh = $("keepMesh").value === "1";
+      let tStart = 0, tEnd = v.duration;
+      const marked = eventDefs().map((e) => events[e.key]).filter(Number.isFinite);
+      if ($("rangeOnly").checked && marked.length >= 2) {
+        tStart = Math.max(0, Math.min(...marked) - 0.5);
+        tEnd = Math.min(v.duration, Math.max(...marked) + 0.5);
+      }
+      const nFrames = Math.floor((tEnd - tStart) * fs + 1e-6) + 1;
+      const samples = [], meshes = [];
+      let focal = null;
+      const volumes = [];
+      const t0 = performance.now();
+      for (let i = 0; i < nFrames; i++) {
+        const t = Math.min(tStart + i / fs, Math.max(0, v.duration - 0.001));
+        await seekVideo(v, t);
+        ctx.drawImage(v, 0, 0, W, H);
+        const s = { t: Math.round((tStart + i / fs) * 1e6) / 1e6, ok: false, J: null, com: null, trans: null };
+        let mesh = null;
+        try {
+          const r = await estimator.estimate(canvas);
+          const J = new Float32Array(210);
+          for (let k = 0; k < 70; k++) for (let a = 0; a < 3; a++) J[k * 3 + a] = r.joints3d[k * 3 + a] + r.camTrans[a];
+          s.J = J;
+          s.trans = r.camTrans.slice(0, 3);
+          if (r.meshCom) {
+            const hip = [0, 1, 2].map((a) => (r.joints3d[27 + a] + r.joints3d[30 + a]) / 2);
+            const w = r.meshCom.world;
+            s.com = [w.x + hip[0] + r.camTrans[0], w.y + hip[1] + r.camTrans[1], w.z + hip[2] + r.camTrans[2]];
+            volumes.push(r.meshCom.volumeM3);
+          }
+          s.ok = !!s.com;
+          focal = r.focalPx;
+          if (keepMesh) {
+            mesh = new Int16Array(r.vertices.length);
+            for (let k = 0; k < r.vertices.length; k++) mesh[k] = Math.round(r.vertices[k] * 1000);
+          }
+        } catch (e) {
+          if (e && e.gpuFailure && estimator.backend === "webgpu") {
+            prog(i / nFrames, "GPUでエラーが発生したため、CPUに切り替えて続行します…");
+            backend = await estimator.switchToCpu();
+            estimator.resetTracking();
+            i--; continue;
+          }
+          console.warn("frame", t, e);
+          estimator.resetTracking();
+        }
+        samples.push(s);
+        meshes.push(mesh);
+        const el = (performance.now() - t0) / 1000;
+        const remain = i > 2 ? Math.ceil(el / (i + 1) * (nFrames - i - 1)) : null;
+        prog((i + 1) / nFrames, `メッシュ推定中（${backend === "webgpu" ? "GPU" : "CPU"}）… ${i + 1}/${nFrames} フレーム${remain !== null ? `　残り約${remain}秒` : ""}`);
+        if (i % 2 === 0) await new Promise((r) => setTimeout(r, 0));
+      }
+      volumes.sort((a, b) => a - b);
+      est = {
+        meta: { W, H, focal, fs, tStart, tEnd, volumeM3: volumes.length ? volumes[Math.floor(volumes.length / 2)] : null,
+                source: $("frontFile").files[0]?.name || "" },
+        samples, meshes, faces: estimator.faces,
+      };
+      const okN = samples.filter((s) => s.ok).length;
+      prog(1, `推定完了：${okN}/${samples.length} フレーム（${((performance.now() - t0) / 1000).toFixed(0)} 秒）`);
+      v.removeAttribute("src"); v.load();
+      refreshAll();
+    } catch (e) {
+      console.error(e);
+      $("progText").innerHTML = `<span class="warn">エラー：${e.message || e}</span>`;
+    } finally {
+      busy = false;
+      $("runBtn").disabled = !frontUrl;
+    }
+  };
+
+  // ---------- analysis ----------
+  function bodyMass() {
+    const m = num("bodyMass");
+    if (m) return { value: m, estimated: false };
+    const vol = est?.meta?.volumeM3;
+    return vol ? { value: Math.round(vol * 1000 * 10) / 10, estimated: true } : { value: 60, estimated: true };
+  }
+
+  function recompute() {
+    if (!est) { result = null; renderResults(); return; }
+    const bm = bodyMass();
+    try {
+      result = analyzeLift(est.samples, {
+        fs: est.meta.fs, cutoffHz: num("cutoff") || 6, transCutoffHz: num("transCutoff") || 2, task, events,
+        bodyMassKg: bm.value, boxMassKg: num("boxMass") || 0,
+        boxFrom: events[$("boxFrom").value], boxTo: events[$("boxTo").value],
+        sex: $("sex").value, l5Ratio: num("l5Ratio") ?? 0.18,
+      });
+      result.bodyMassEstimated = bm.estimated;
+    } catch (e) {
+      console.error(e);
+      result = null;
+    }
+    renderResults();
+  }
+  for (const id of ["bodyMass", "boxMass", "sex", "boxFrom", "boxTo", "cutoff", "transCutoff", "l5Ratio"]) $(id).addEventListener("change", recompute);
+
+  // ---------- rendering ----------
+  const viewer = new LiftViewer($("viewer"));
+  $("viewSeg").addEventListener("change", (e) => viewer.setView(e.target.value));
+  $("showMesh").onchange = (e) => viewer.setVisible("mesh", e.target.checked);
+  $("showSkel").onchange = (e) => viewer.setVisible("skeleton", e.target.checked);
+  $("showTrail").onchange = (e) => viewer.setVisible("trail", e.target.checked);
+
+  const onSeek = (t) => seekTo(t);
+  const plotTrunk = new TimePlot($("plotTrunk"), { onSeek });
+  const plotJoints = new TimePlot($("plotJoints"), { onSeek });
+  const plotMoment = new TimePlot($("plotMoment"), { onSeek });
+  const plotCom = new TimePlot($("plotCom"), { onSeek });
+  const plots = [plotTrunk, plotJoints, plotMoment, plotCom];
+  const C = { blue: "#3b82f6", orange: "#f97316", green: "#16a34a", purple: "#8b5cf6", red: "#ef4444", gray: "#64748b" };
+
+  function refreshAll() {
+    viewer.setMeshData(est ? est.faces : null, est ? est.meshes : null, null);
+    recompute();
+    if (est && viewer.mesh && result) viewer.mesh.trans = result.smoothedTrans;
+    viewer.setResult(result);
+    onTime();
+  }
+
+  function renderResults() {
+    const r = result;
+    $("csvBtn").disabled = !r;
+    const evs = eventDefs().map((e) => ({ t: events[e.key], label: e.label }));
+    const bandColors = ["rgba(59,130,246,.07)", "rgba(249,115,22,.08)", "rgba(22,163,74,.08)", "rgba(139,92,246,.08)", "rgba(239,68,68,.07)"];
+    const bands = phasesOf(task, events).map((p, i) => ({ t0: p.t0, t1: p.t1, color: bandColors[i % bandColors.length] }));
+    for (const p of plots) { p.setEvents(evs); p.setBands(bands); }
+    if (!r) {
+      for (const p of plots) p.setData([], []);
+      for (const id of ["phaseTable", "eventTable", "swayTable"]) $(id).innerHTML = "";
+      $("qualityNote").textContent = est ? "" : "メッシュ推定後に結果が表示されます。";
+      drawSway($("swayPlot"), null);
+      viewer.setResult(null);
+      return;
+    }
+    if (viewer.mesh) viewer.mesh.trans = r.smoothedTrans;
+    viewer.setResult(r);
+    const T = r.frames.map((f) => f.t);
+    const col = (k) => r.frames.map((f) => f[k]);
+    plotTrunk.setData(T, [
+      { label: "前傾", color: C.blue, values: col("trunkFlex") },
+      { label: "側屈(右+)", color: C.gray, values: col("trunkLat"), dash: [4, 3] },
+    ]);
+    plotJoints.setData(T, [
+      { label: "股 左", color: C.blue, values: col("hipFlexL") },
+      { label: "股 右", color: C.orange, values: col("hipFlexR") },
+      { label: "膝 左", color: C.blue, values: col("kneeFlexL"), dash: [5, 3] },
+      { label: "膝 右", color: C.orange, values: col("kneeFlexR"), dash: [5, 3] },
+    ]);
+    plotMoment.setData(T, [
+      { label: "伸展(+)", color: C.red, values: col("mExt") },
+      { label: "側屈", color: C.green, values: col("mLat") },
+      { label: "回旋", color: C.purple, values: col("mTwist") },
+    ]);
+    plotCom.setData(T, [
+      { label: "前後(前+)", color: C.blue, values: r.frames.map((f) => f.com[0]) },
+      { label: "左右(右+)", color: C.orange, values: r.frames.map((f) => f.com[2]) },
+      { label: "上下", color: C.green, values: r.frames.map((f) => f.com[1]) },
+    ]);
+    for (const p of plots) p.setCursor(front.currentTime);
+
+    const s = r.settings;
+    const warn = [];
+    if (r.validRatio < 0.95) warn.push(`推定に失敗したフレームが ${Math.round((1 - r.validRatio) * 100)}% あり、補間しています。`);
+    if (!Number.isFinite(events.rest) || !Number.isFinite(events.flexStart)) warn.push("「安静立位」と「前屈開始」が未設定のため、座標系は最初の0.5秒で決めています。");
+    if (s.boxMassKg > 0 && !(Number.isFinite(s.boxFrom) && Number.isFinite(s.boxTo))) warn.push("箱を持つ区間のイベントが未設定のため、箱の重さは計算に入っていません。");
+    $("qualityNote").innerHTML = `体重 ${fix(s.bodyMassKg, 1)} kg${r.bodyMassEstimated ? "（メッシュ体積から推定）" : ""}　` +
+      warn.map((w) => `<span class="warn">${w}</span>`).join(" ");
+
+    const pr = (v, d = 1) => (v === null || v === undefined || !Number.isFinite(v) ? "—" : v.toFixed(d));
+    const rows = [...r.phases, { label: "全体", ...r.whole }];
+    $("phaseTable").innerHTML = `<tr><th>相</th><th>所要時間 (s)</th><th>最大体幹前傾 (°)</th><th>最大股屈曲 左/右 (°)</th><th>最大膝屈曲 左/右 (°)</th>
+      <th>最大L5/S1伸展 (Nm)</th><th>(Nm/kg)</th><th>最大側屈/回旋 (Nm)</th><th>重心移動 前後/左右/上下 (cm)</th></tr>` +
+      rows.map((p) => `<tr><td>${p.label}</td><td>${pr(p.duration, 2)}</td><td>${pr(p.maxTrunkFlex)}</td>
+        <td>${pr(p.maxHipFlexL, 0)} / ${pr(p.maxHipFlexR, 0)}</td><td>${pr(p.maxKneeFlexL, 0)} / ${pr(p.maxKneeFlexR, 0)}</td>
+        <td>${pr(p.peakMExt, 0)}</td><td>${pr(p.peakMExtPerKg, 2)}</td><td>${pr(p.peakMLatAbs, 0)} / ${pr(p.peakMTwistAbs, 0)}</td>
+        <td>${pr(p.comRangeAP * 100)} / ${pr(p.comRangeML * 100)} / ${pr(p.comRangeV * 100)}</td></tr>`).join("");
+    const mk = eventDefs().map((e) => r.markers[e.key]).filter(Boolean);
+    $("eventTable").innerHTML = `<tr><th>イベント</th><th>時刻 (s)</th><th>体幹前傾 (°)</th><th>股屈曲 左/右 (°)</th><th>膝屈曲 左/右 (°)</th><th>L5/S1伸展 (Nm)</th><th>重心高 (m)</th><th>手−L5/S1 水平距離 (cm)</th></tr>` +
+      (mk.length ? mk.map((m) => `<tr><td>${m.label}</td><td>${fix(m.t)}</td><td>${pr(m.trunkFlex)}</td><td>${pr(m.hipFlexL, 0)} / ${pr(m.hipFlexR, 0)}</td>
+        <td>${pr(m.kneeFlexL, 0)} / ${pr(m.kneeFlexR, 0)}</td><td>${pr(m.mExt, 0)}</td><td>${pr(m.comY, 3)}</td><td>${pr(m.gripDistH * 100, 0)}</td></tr>`).join("")
+        : `<tr><td colspan="8" class="note">イベントを設定すると表示されます</td></tr>`);
+    const sw = r.sway;
+    $("swayTable").innerHTML = sw ? `<tr><th>項目</th><th>値</th></tr>
+      <tr><td>区間</td><td>${fix(r.quietRange[0], 2)}–${fix(r.quietRange[1], 2)} s（${fix(sw.duration, 2)} s）</td></tr>
+      <tr><td>前後 範囲 / SD (mm)</td><td>${pr(sw.rangeAP * 1000)} / ${pr(sw.sdAP * 1000)}</td></tr>
+      <tr><td>左右 範囲 / SD (mm)</td><td>${pr(sw.rangeML * 1000)} / ${pr(sw.sdML * 1000)}</td></tr>
+      <tr><td>総軌跡長 (mm)</td><td>${pr(sw.pathLength * 1000)}</td></tr>
+      <tr><td>平均速度 (mm/s)</td><td>${pr(sw.meanVelocity * 1000)}</td></tr>
+      <tr><td>95%信頼楕円面積 (mm²)</td><td>${pr(sw.ellipse95Area * 1e6)}</td></tr>` : "";
+    drawSway($("swayPlot"), sw);
+    if (!(Number.isFinite(events.rest) && Number.isFinite(events.flexStart))) $("swayTable").innerHTML += `<tr><td colspan="2" class="warn">安静立位と前屈開始を設定してください（今は最初の0.5秒で計算）</td></tr>`;
+  }
+
+  // ---------- CSV ----------
+  $("csvBtn").onclick = () => {
+    const r = result;
+    if (!r) return;
+    const q = (s) => `"${String(s).replaceAll('"', '""')}"`;
+    const L = [];
+    const s = r.settings;
+    L.push(["課題", TASKS[task].label].map(q).join(","));
+    L.push(["前面動画", est.meta.source].map(q).join(","));
+    L.push(["側面動画", $("sideFile").files[0]?.name || ""].map(q).join(","));
+    L.push(["側面−前面 時刻差 (s)", offset].join(","));
+    L.push([q("体重 (kg)"), fix(s.bodyMassKg, 1), q(r.bodyMassEstimated ? "メッシュ体積から推定" : "入力値")].join(","));
+    L.push([q("箱の重さ (kg)"), s.boxMassKg].join(","));
+    L.push([q("性別"), q(s.sex === "female" ? "女性" : "男性")].join(","));
+    L.push([q("推定fps"), s.fs, q("ローパス 姿勢 (Hz)"), s.cutoffHz, q("ローパス 体の位置 (Hz)"), s.transCutoffHz, q("L5/S1比率"), s.l5Ratio].join(","));
+    L.push("");
+    L.push(q("イベント") + "," + q("前面 時刻 (s)") + "," + q("側面 時刻 (s)"));
+    for (const e of eventDefs()) L.push([q(e.label), fix(events[e.key]), Number.isFinite(events[e.key]) ? fix(events[e.key] + offset) : ""].join(","));
+    L.push("");
+    L.push(["相", "所要時間_s", "最大体幹前傾_deg", "最大股屈曲L_deg", "最大股屈曲R_deg", "最大膝屈曲L_deg", "最大膝屈曲R_deg",
+      "最大L5S1伸展_Nm", "最大L5S1伸展_Nm_per_kg", "最大L5S1側屈_abs_Nm", "最大L5S1回旋_abs_Nm", "重心移動前後_m", "重心移動左右_m", "重心移動上下_m"].map(q).join(","));
+    for (const p of [...r.phases, { label: "全体", ...r.whole }]) {
+      L.push([q(p.label), fix(p.duration), fix(p.maxTrunkFlex, 2), fix(p.maxHipFlexL, 2), fix(p.maxHipFlexR, 2), fix(p.maxKneeFlexL, 2), fix(p.maxKneeFlexR, 2),
+        fix(p.peakMExt, 2), fix(p.peakMExtPerKg, 3), fix(p.peakMLatAbs, 2), fix(p.peakMTwistAbs, 2), fix(p.comRangeAP, 4), fix(p.comRangeML, 4), fix(p.comRangeV, 4)].join(","));
+    }
+    L.push("");
+    if (r.sway) {
+      const w = r.sway;
+      L.push(["重心動揺", "区間開始_s", "区間終了_s", "前後範囲_mm", "左右範囲_mm", "前後SD_mm", "左右SD_mm", "総軌跡長_mm", "平均速度_mm_s", "95%楕円面積_mm2"].map(q).join(","));
+      L.push([q("安静立位"), fix(r.quietRange[0]), fix(r.quietRange[1]), fix(w.rangeAP * 1000, 2), fix(w.rangeML * 1000, 2), fix(w.sdAP * 1000, 2), fix(w.sdML * 1000, 2),
+        fix(w.pathLength * 1000, 2), fix(w.meanVelocity * 1000, 2), fix(w.ellipse95Area * 1e6, 1)].join(","));
+      L.push("");
+    }
+    const ph = phasesOf(task, events);
+    L.push(["前面時刻_s", "側面時刻_s", "相", "推定成功", "体幹前傾_deg", "体幹側屈_deg", "股屈曲L_deg", "股屈曲R_deg", "膝屈曲L_deg", "膝屈曲R_deg",
+      "下腿前傾L_deg", "下腿前傾R_deg", "重心前後_m", "重心上下_m", "重心左右_m", "重心速度前後_m_s", "重心速度上下_m_s", "重心速度左右_m_s",
+      "重心−足首中央前後_m", "重心−足首中央左右_m", "L5S1前後_m", "L5S1上下_m", "L5S1左右_m", "手中央前後_m", "手中央上下_m", "手中央左右_m", "手L5S1水平距離_m",
+      "L5S1伸展_Nm", "L5S1側屈_Nm", "L5S1回旋_Nm", "L5S1伸展_Nm_per_kg", "箱保持"].map(q).join(","));
+    for (const f of r.frames) {
+      const p = ph.find((p) => Number.isFinite(p.t0) && Number.isFinite(p.t1) && f.t >= p.t0 && f.t < p.t1);
+      L.push([fix(f.t), fix(f.t + offset), q(p ? p.label : ""), f.ok ? 1 : 0, fix(f.trunkFlex, 2), fix(f.trunkLat, 2), fix(f.hipFlexL, 2), fix(f.hipFlexR, 2),
+        fix(f.kneeFlexL, 2), fix(f.kneeFlexR, 2), fix(f.shankL, 2), fix(f.shankR, 2),
+        ...f.com.map((v) => fix(v, 4)), ...f.comVel.map((v) => fix(v, 4)), fix(f.comRel[0], 4), fix(f.comRel[2], 4), ...f.l5.map((v) => fix(v, 4)), ...f.grip.map((v) => fix(v, 4)), fix(f.gripDistH, 4),
+        fix(f.mExt, 2), fix(f.mLat, 2), fix(f.mTwist, 2), fix(f.mExt / s.bodyMassKg, 4), f.holding ? 1 : 0].join(","));
+    }
+    const base = (est.meta.source || "lift").replace(/\.[^.]+$/, "");
+    download(new Blob(["﻿" + L.join("\r\n")], { type: "text/csv;charset=utf-8" }), `${base}_lift_analysis.csv`);
+  };
+
+  function download(blob, name) {
+    const u = URL.createObjectURL(blob), a = document.createElement("a");
+    a.href = u; a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(u), 60000);
+  }
+
+  // ---------- project save / load ----------
+  $("saveProject").onclick = () => {
+    const p = {
+      app: "lift3d", version: 1, task, events, offset,
+      settings: { bodyMass: num("bodyMass"), sex: $("sex").value, boxMass: num("boxMass"), boxFrom: $("boxFrom").value, boxTo: $("boxTo").value,
+                  anaFps: $("anaFps").value, cutoff: num("cutoff"), transCutoff: num("transCutoff"), l5Ratio: num("l5Ratio") },
+      sources: { front: $("frontFile").files[0]?.name || est?.meta?.source || "", side: $("sideFile").files[0]?.name || "" },
+      estimate: est ? {
+        meta: est.meta,
+        samples: est.samples.map((s) => ({ t: s.t, ok: s.ok, J: s.J ? Array.from(s.J, (v) => Math.round(v * 1e5) / 1e5) : null,
+          com: s.com && s.com.map((v) => Math.round(v * 1e5) / 1e5), trans: s.trans && s.trans.map((v) => Math.round(v * 1e5) / 1e5) })),
+      } : null,
+    };
+    const base = (p.sources.front || "lift").replace(/\.[^.]+$/, "");
+    download(new Blob([JSON.stringify(p)], { type: "application/json" }), `${base}_lift_project.json`);
+  };
+
+  $("loadProject").onchange = async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      const p = JSON.parse(await file.text());
+      if (p.app !== "lift3d" || p.version !== 1 || !TASKS[p.task]) throw new Error("このアプリのプロジェクトではありません");
+      task = p.task;
+      document.querySelector(`input[name=task][value=${task}]`).checked = true;
+      fillBoxSelects();
+      events = {};
+      for (const d of eventDefs()) if (Number.isFinite(p.events?.[d.key])) events[d.key] = p.events[d.key];
+      offset = Number(p.offset) || 0; $("offset").value = offset;
+      const st = p.settings || {};
+      if (st.bodyMass) $("bodyMass").value = st.bodyMass;
+      if (st.sex) $("sex").value = st.sex;
+      if (st.boxMass !== null && st.boxMass !== undefined) $("boxMass").value = st.boxMass;
+      if (st.boxFrom) $("boxFrom").value = st.boxFrom;
+      if (st.boxTo) $("boxTo").value = st.boxTo;
+      if (st.anaFps) $("anaFps").value = st.anaFps;
+      if (st.cutoff) $("cutoff").value = st.cutoff;
+      if (st.transCutoff) $("transCutoff").value = st.transCutoff;
+      if (Number.isFinite(st.l5Ratio)) $("l5Ratio").value = st.l5Ratio;
+      if (p.estimate) {
+        est = { meta: p.estimate.meta, faces: null, meshes: p.estimate.samples.map(() => null),
+                samples: p.estimate.samples.map((s) => ({ ...s, J: s.J ? Float32Array.from(s.J) : null })) };
+      }
+      renderEventTable();
+      refreshAll();
+      $("progText").textContent = `プロジェクトを読み込みました（${p.sources?.front || ""}）。動画を選ぶと同期表示できます。メッシュは保存されていないため骨格で表示します。`;
+    } catch (err) {
+      $("progText").innerHTML = `<span class="warn">読込失敗：${err.message}</span>`;
+    }
+    e.target.value = "";
+  };
+
+  // ---------- init ----------
+  fillBoxSelects();
+  renderEventTable();
+  renderResults();
+  updateClock();
+  window.__lift = { get result() { return result; }, get est() { return est; }, setEvent, seekTo };
+</script>
+</body>
+</html>
