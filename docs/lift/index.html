@@ -266,9 +266,9 @@
 
 <script type="module">
   import { StsMeshEstimator, DEFAULT_MODEL_BASE } from "../stsMeshEstimator.js?v=20261204_2";
-  import { TASKS, K, SPINE_JOINTS, LOAD_JOINTS, analyzeLift, phasesOf, estimateStature } from "./liftAnalysis.js?v=20261204_9";
-  import { LiftViewer } from "./liftViewer.js?v=20261204_9";
-  import { TimePlot, drawSway } from "./liftPlot.js?v=20261204_9";
+  import { TASKS, K, SPINE_JOINTS, SPINE_NAMES, MHR70_NAMES, LOAD_JOINTS, analyzeLift, phasesOf, estimateStature } from "./liftAnalysis.js?v=20261204_10";
+  import { LiftViewer } from "./liftViewer.js?v=20261204_10";
+  import { TimePlot, drawSway } from "./liftPlot.js?v=20261204_10";
 
   const $ = (id) => document.getElementById(id);
   const front = $("front"), side = $("side"), overlay = $("overlay");
@@ -944,8 +944,11 @@
     L.push(["側面−前面 時刻差 (s)", offset].join(","));
     L.push([q("身長 (cm)"), s.heightM ? fix(s.heightM * 100, 1) : "", q("メッシュ立位身長 (cm)"), r.statureM ? fix(r.statureM * 100, 1) : "", q("縮尺補正係数"), fix(r.scale, 4)].join(","));
     L.push([q("体重 (kg)"), fix(s.bodyMassKg, 1), q(r.bodyMassEstimated ? "メッシュ体積から推定" : "入力値")].join(","));
-    L.push([q("箱の重さ (kg)"), s.boxMassKg].join(","));
+    L.push([q("箱の重さ (kg)"), s.boxMassKg, q("保持区間 開始 (s)"), fix(s.boxFrom), q("終了 (s)"), fix(s.boxTo)].join(","));
     L.push([q("性別"), q(s.sex === "female" ? "女性" : "男性")].join(","));
+    L.push([q("座標系"), q("3D座標はすべてメートル。X＝前（安静立位での体の向き）、Y＝上、Z＝右。原点＝安静立位の足首中央の真下の床。身長補正後")].join(","));
+    if (r.trunkOffsets) L.push([q("体幹セグメント重心の前方オフセット (m)"), q("中部体幹"), fix(r.trunkOffsets.midTrunk, 4), q("上部体幹"), fix(r.trunkOffsets.upTrunk, 4)].join(","));
+    L.push([q("再計算の注記"), q("座標は平滑化後の値。平滑化を変えて計算し直すには、平滑化前のデータを含むプロジェクト（JSON）を使う。身体の重心はメッシュの体積重心で、骨格の座標からは求められないため列で出力。セグメントの質量比と重心位置は de Leva 1996、手の重心は手首から前腕長の25%先、箱の重心は両手の中央の20 cm下")].join(","));
     L.push([q("推定fps"), s.fs, q("ローパス 姿勢 (Hz)"), s.cutoffHz, q("ローパス 体の位置 (Hz)"), s.transCutoffHz, q("L5/S1比率"), s.l5Ratio].join(","));
     L.push("");
     L.push(q("イベント") + "," + q("前面 時刻 (s)") + "," + q("側面 時刻 (s)"));
@@ -992,12 +995,14 @@
       "寄与率_大腿_%", "寄与率_股関節_%", "寄与率_腰椎_%", "寄与率_胸椎_%",
       ...LOAD_JOINTS.flatMap((j) => [`${j.key}_合成_Nm_per_kg`, `${j.key}_矢状面_Nm_per_kg`]),
       "床反力合計前後_N", "床反力合計上下_N", "床反力合計左右_N", "床反力左前後_N", "床反力左上下_N", "床反力左左右_N", "床反力右前後_N", "床反力右上下_N", "床反力右左右_N",
-      "左足配分_%", "支持", "CoP左前後_m", "CoP左左右_m", "CoP右前後_m", "CoP右左右_m"].map(q).join(","));
+      "左足配分_%", "支持", "CoP左前後_m", "CoP左左右_m", "CoP右前後_m", "CoP右左右_m",
+      ...MHR70_NAMES.flatMap((nm) => [`${nm}_X_m`, `${nm}_Y_m`, `${nm}_Z_m`]),
+      ...(r.hasSpine ? SPINE_NAMES.flatMap((nm) => [`${nm}_X_m`, `${nm}_Y_m`, `${nm}_Z_m`]) : [])].map(q).join(","));
     for (const f of r.frames) {
       const p = ph.find((p) => Number.isFinite(p.t0) && Number.isFinite(p.t1) && f.t >= p.t0 && f.t < p.t1);
       L.push([fix(f.t), fix(f.t + offset), q(p ? p.label : ""), f.ok ? 1 : 0, fix(f.trunkFlex, 2), fix(f.trunkLat, 2), fix(f.hipFlexL, 2), fix(f.hipFlexR, 2),
         fix(f.kneeFlexL, 2), fix(f.kneeFlexR, 2), fix(f.shankL, 2), fix(f.shankR, 2),
-        ...f.com.map((v) => fix(v, 4)), ...f.comVel.map((v) => fix(v, 4)), ...f.comTotal.map((v) => fix(v, 4)), fix(f.comRel[0], 4), fix(f.comRel[2], 4), ...f.l5.map((v) => fix(v, 4)), ...f.grip.map((v) => fix(v, 4)), fix(f.gripDistH, 4),
+        ...f.com.map((v) => fix(v, 5)), ...f.comVel.map((v) => fix(v, 4)), ...f.comTotal.map((v) => fix(v, 5)), fix(f.comRel[0], 4), fix(f.comRel[2], 4), ...f.l5.map((v) => fix(v, 4)), ...f.grip.map((v) => fix(v, 4)), fix(f.gripDistH, 4),
         fix(f.mExt, 2), fix(f.mLat, 2), fix(f.mTwist, 2), fix(f.mExt / s.bodyMassKg, 4), f.holding ? 1 : 0,
         fix(f.pelvicTilt, 2), fix(f.lumbarFlex, 2), fix(f.thoracicFlex, 2), fix(f.upperTrunkIncl, 2),
         fix(f.contrib?.thigh, 2), fix(f.contrib?.hip, 2), fix(f.contrib?.lumbar, 2), fix(f.contrib?.thoracic, 2),
@@ -1005,7 +1010,9 @@
         ...LOAD_JOINTS.flatMap((j) => [fix(f.loads[j.key].mag, 4), fix(f.loads[j.key].sag, 4)]),
         ...f.grf.total.map((v) => fix(v, 1)), ...f.grf.L.map((v) => fix(v, 1)), ...f.grf.R.map((v) => fix(v, 1)),
         fix(100 * f.grf.shareL, 1), q(f.grf.support === "double" ? "両脚" : f.grf.support === "L" ? "左" : "右"),
-        fix(f.grf.copL[0], 4), fix(f.grf.copL[2], 4), fix(f.grf.copR[0], 4), fix(f.grf.copR[2], 4)].join(","));
+        fix(f.grf.copL[0], 4), fix(f.grf.copL[2], 4), fix(f.grf.copR[0], 4), fix(f.grf.copR[2], 4),
+        ...f.joints.flatMap((p) => p.map((v) => fix(v, 5))),
+        ...(r.hasSpine ? (f.spine ? f.spine.pts.flatMap((p) => p.map((v) => fix(v, 5))) : SPINE_NAMES.flatMap(() => ["", "", ""])) : [])].join(","));
     }
     const base = (est.meta.source || "lift").replace(/\.[^.]+$/, "");
     download(new Blob(["﻿" + L.join("\r\n")], { type: "text/csv;charset=utf-8" }), `${base}_lift_analysis.csv`);
