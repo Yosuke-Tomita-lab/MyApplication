@@ -2,7 +2,7 @@
  * 3D view for the lifting / carrying analyzer (Three.js r128, global THREE + THREE.OrbitControls).
  * World frame from liftAnalysis: X = forward, Y = up, Z = right, origin on the floor at the standing feet.
  */
-import { K, LOAD_JOINTS } from "./liftAnalysis.js?v=20261204_8";
+import { K, LOAD_JOINTS } from "./liftAnalysis.js?v=20261204_9";
 
 const BONES = [
   [K.lSho, K.rSho], [K.lHip, K.rHip],
@@ -262,7 +262,7 @@ export class LiftViewer {
 
     this.box.visible = fr.holding;
     if (fr.holding) {
-      this.box.position.set(fr.grip[0], fr.grip[1] - 0.05, fr.grip[2]);
+      this.box.position.set(...fr.box);
       this.box.rotation.set(0, -Math.atan2(fr.heading[2], fr.heading[0]), 0);
     }
 

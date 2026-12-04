@@ -22,7 +22,7 @@
  *   - estimated GRF (no force plate) and joint loads (shoulder, elbow, hip, knee, ankle; Nm/kg): see the block
  *     "Ground reaction force and joint loads" below
  *   - whole-body CoM = volume centroid of the mesh (uniform density); while the box is held, also the body + box
- *     CoM with the box's mass at the middle of the hands. Sway during quiet standing uses the CoM
+ *     CoM with the box's mass 20 cm below the middle of the hands. Sway during quiet standing uses the CoM
  *     relative to the mid-ankle point: both come from the same mesh, so the per-frame camera-distance error of a
  *     single camera (several cm) cancels; the feet do not move while standing quietly.
  */
@@ -91,6 +91,8 @@ const SEGMENTS = {
 const TRUNK_ABOVE_L5_COM = 0.6;
 /** Hand CoM beyond the wrist, as a fraction of the elbow -> wrist length. */
 const HAND_COM_BEYOND_WRIST = 0.25;
+/** Box CoM: below the middle of the hands by this much (m, vertical); front-back and left-right at the hands. */
+const BOX_BELOW_HANDS = 0.20;
 const G = 9.81;
 
 /**
@@ -412,13 +414,14 @@ export function analyzeLift(rawSamples, o) {
       M = add(M, cross(sub(segPos[name][i], l5[i]), scl([a[0], a[1] + G, a[2]], m)));
     }
     const holding = boxMass > 0 && times[i] >= boxFrom && times[i] <= boxTo;
+    const boxPos = [segPos.grip[i][0], segPos.grip[i][1] - BOX_BELOW_HANDS, segPos.grip[i][2]];
     if (holding) {
       const a = segAcc.grip[i];
-      M = add(M, cross(sub(segPos.grip[i], l5[i]), scl([a[0], a[1] + G, a[2]], boxMass)));
+      M = add(M, cross(sub(boxPos, l5[i]), scl([a[0], a[1] + G, a[2]], boxMass)));   // same acceleration as the hands
     }
     const gripH = sub(segPos.grip[i], l5[i]);
-    // Body + box CoM while the box is held (box CoM taken at the middle of the hands)
-    const comTotal = holding ? scl(add(scl(com[i], bm), scl(segPos.grip[i], boxMass)), 1 / (bm + boxMass)) : com[i];
+    // Body + box CoM while the box is held (box CoM 20 cm below the middle of the hands)
+    const comTotal = holding ? scl(add(scl(com[i], bm), scl(boxPos, boxMass)), 1 / (bm + boxMass)) : com[i];
     frames.push({
       t: times[i],
       ok: samples[i].ok,
@@ -428,7 +431,7 @@ export function analyzeLift(rawSamples, o) {
       shankL, shankR,
       com: com[i], comVel: comVel[i], comRel: comRel[i], comTotal,
       l5: l5[i],
-      grip: segPos.grip[i],
+      grip: segPos.grip[i], box: boxPos,
       gripDistH: Math.hypot(dot(gripH, f), dot(gripH, r)),   // horizontal hands -> L5/S1 distance
       mExt: dot(M, r), mLat: dot(M, f), mTwist: M[1],
       holding,
