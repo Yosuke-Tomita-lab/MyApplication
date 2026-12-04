@@ -167,6 +167,7 @@
       <label class="note"><input type="checkbox" id="showSkel" checked> 骨格</label>
       <label class="note"><input type="checkbox" id="showTrail" checked> 重心軌跡</label>
       <label class="note"><input type="checkbox" id="showLoad" checked> 関節の負荷</label>
+      <label class="note"><input type="checkbox" id="showGrf" checked> 床反力</label>
       <select id="smoothing" title="時間方向のスムージング。3D表示だけでなく、解析値・グラフ・CSVもこの平滑化後のデータで計算します">
         <option value="0">平滑化なし</option>
         <option value="10">平滑化 弱（10 Hz）</option>
@@ -176,7 +177,7 @@
         <option value="custom" disabled hidden>平滑化 カスタム</option>
       </select>
       <span class="note">赤：身体の重心　橙：身体＋箱の重心（床への投影つき）　黄：L5/S1 と背骨（または体幹線）　緑：箱<br>
-        関節の球：負荷（内部モーメント）が大きいほど大きく、緑→黄→赤（<span id="loadScaleNote">この試行の最大値で赤</span>）</span>
+        関節の球：負荷（内部モーメント）が大きいほど大きく、緑→黄→赤（<span id="loadScaleNote">この試行の最大値で赤</span>）　矢印：推定床反力（水色＝左足、桃色＝右足、体重＝0.6 m）</span>
     </div>
     <div class="grid g2">
       <div id="viewer"></div>
@@ -209,8 +210,10 @@
     <div class="grid g2" style="margin-top:8px">
       <div><h3>上肢と L5/S1 (Nm/kg)</h3><canvas class="plot" id="plotLoadUpper"></canvas></div>
       <div><h3>下肢 (Nm/kg)</h3><canvas class="plot" id="plotLoadLower"></canvas></div>
+      <div><h3>推定床反力 鉛直成分 (体重比 %)</h3><canvas class="plot" id="plotGrf"></canvas></div>
+      <div><h3>床反力の左右配分（左足 %）と支持脚</h3><canvas class="plot" id="plotGrfShare"></canvas></div>
     </div>
-    <p class="note warn">床反力計を使わない推定値です。股・膝・足は、重心の加速度と両足の位置から推定した床反力（画面には表示せず CSV に出力）を使って計算しています（下の「計算方法と注意」を参照）。値そのものより、相・条件・関節間の比較に使ってください。</p>
+    <p class="note warn">床反力計を使わない推定値です。床反力は重心の加速度から、左右の配分は重心と両足の位置から推定しています（下の「計算方法と注意」を参照）。値そのものより、相・条件・関節間の比較に使ってください。</p>
   </section>
 
   <!-- 5. グラフ -->
@@ -254,7 +257,7 @@
       <li>L5/S1 は骨格の最下位の背骨関節を使います。骨格がない場合は、股関節中心と肩中心を結ぶ線上の位置（既定 0.18）で近似します。</li>
       <li>重心は推定メッシュの体積重心（密度一様）です。箱を持っている区間は、箱の重さが両手の中央にあるとして、身体＋箱の合成重心も出します（グラフの破線、3Dの橙の点、表、CSV）。単眼カメラのためカメラからの距離（奥行き）の誤差が大きく、重心軌跡には数cmの揺れが入ります。</li>
       <li>関節の負荷（内部モーメント、Nm/kg）：肩・肘はトップダウン（手・前腕・上腕、de Leva 1996。箱を持っている区間は箱の重さの半分ずつを両手に）、L5/S1 は上記、股・膝・足は推定床反力を使うボトムアップ（足部・下腿・大腿）で、M＝Σ(r−r<sub>関節</sub>)×m(a+g) − (CoP−r<sub>関節</sub>)×F。セグメントの角運動量は無視しています。「合成」は3次元のモーメントの大きさ、「矢状面」は骨盤の左右軸まわりの成分です。</li>
-      <li>床反力（推定、画面には表示せず CSV に出力）：合計＝体重×(重心加速度＋g)＋箱の重さ×(手の加速度＋g)（保持区間）。加速度は床に着いている足に対する相対加速度で求め（足は動かないので、単眼カメラの奥行きの揺れが打ち消されます）、2 Hz で平滑化しています。使うのは鉛直成分だけで、前後・左右の成分は、各足の力が身体＋箱の重心に向かうとして求めます（加速度から出す前後・左右の成分は誤差が大きいため）。作用点（CoP）は身体＋箱の重心の真下とする準静的な近似です（加速度による作用点の移動は、単眼では誤差の方が大きいため入れていません）。</li>
+      <li>床反力（推定）：合計＝体重×(重心加速度＋g)＋箱の重さ×(手の加速度＋g)（保持区間）。加速度は床に着いている足に対する相対加速度で求め（足は動かないので、単眼カメラの奥行きの揺れが打ち消されます）、2 Hz で平滑化しています。使うのは鉛直成分だけで、前後・左右の成分は、各足の力が身体＋箱の重心に向かうとして求めます（加速度から出す前後・左右の成分は誤差が大きいため）。作用点（CoP）は身体＋箱の重心の真下とする準静的な近似です（加速度による作用点の移動は、単眼では誤差の方が大きいため入れていません）。</li>
       <li>左右の配分：両足が床にあるときは、作用点が両足を結ぶ線のどこにあるかで分ける「てこの釣り合い」（作用点が右足の上なら右100%、中央なら50%ずつ）。一方の足が 0.8 m/s 以上で動いているか、足の裏が他方より 8 cm 以上高いとき（歩行の遊脚など）は、もう一方の足だけで支えるとし（離地と接地の時刻は、つま先が重心より最も後ろ・かかとが最も前に来た時点に合わせて補正：Zeni ら 2008）、0.1 秒の移動平均で滑らかに受け渡します。各足の作用点はその足のかかと〜つま先の範囲に置きます。限界：実際の左右の踏ん張り方や、つま先・かかとのどちらに乗っているかの細かな違いは分かりません。特に歩行中と、足が地面から離れる瞬間の前後は誤差が大きくなります。</li>
       <li>重心動揺は、重心を同じメッシュの足首中央に対する位置で計算し、この距離の誤差を打ち消しています（安静立位では足は動かないため）。それでも数mm単位の推定ノイズを含むので、条件間の比較に使い、絶対値の解釈には注意してください。</li>
     </ul>
@@ -263,9 +266,9 @@
 
 <script type="module">
   import { StsMeshEstimator, DEFAULT_MODEL_BASE } from "../stsMeshEstimator.js?v=20261204_2";
-  import { TASKS, K, SPINE_JOINTS, LOAD_JOINTS, analyzeLift, phasesOf, estimateStature } from "./liftAnalysis.js?v=20261204_7";
-  import { LiftViewer } from "./liftViewer.js?v=20261204_7";
-  import { TimePlot, drawSway } from "./liftPlot.js?v=20261204_7";
+  import { TASKS, K, SPINE_JOINTS, LOAD_JOINTS, analyzeLift, phasesOf, estimateStature } from "./liftAnalysis.js?v=20261204_8";
+  import { LiftViewer } from "./liftViewer.js?v=20261204_8";
+  import { TimePlot, drawSway } from "./liftPlot.js?v=20261204_8";
 
   const $ = (id) => document.getElementById(id);
   const front = $("front"), side = $("side"), overlay = $("overlay");
@@ -534,6 +537,7 @@
       let top = null;
       for (const j of LOAD_JOINTS) if (!top || Math.abs(f.loads[j.key][mode]) > Math.abs(f.loads[top.key][mode])) top = j;
       items.push(["負荷が最大の関節", `${top.label} ${fix(Math.abs(f.loads[top.key][mode]), 2)} Nm/kg`]);
+      items.push(["床反力 左/右（体重比）", `${fix(100 * f.grf.L[1] / f.grf.bw, 0)} / ${fix(100 * f.grf.R[1] / f.grf.bw, 0)} %`]);
     }
     if (result.hasSpine) {
       items.push(["骨盤前傾（立位から）", fix(f.pelvicTilt, 0) + "°"], ["腰椎屈曲（立位から）", fix(f.lumbarFlex, 0) + "°"], ["胸椎屈曲（立位から）", fix(f.thoracicFlex, 0) + "°"]);
@@ -711,6 +715,7 @@
   $("showSkel").onchange = (e) => viewer.setVisible("skeleton", e.target.checked);
   $("showTrail").onchange = (e) => viewer.setVisible("trail", e.target.checked);
   $("showLoad").onchange = (e) => viewer.setVisible("load", e.target.checked);
+  $("showGrf").onchange = (e) => viewer.setVisible("grf", e.target.checked);
   $("loadMode").onchange = () => { renderLoads(); };
 
   // Smoothing level, as in the sit-to-stand app: one choice drives the 3D mesh, the values, the graphs and the CSV.
@@ -746,7 +751,9 @@
   const plotShare = new TimePlot($("plotShare"), { onSeek });
   const plotLoadUpper = new TimePlot($("plotLoadUpper"), { onSeek });
   const plotLoadLower = new TimePlot($("plotLoadLower"), { onSeek });
-  const plots = [plotTrunk, plotJoints, plotMoment, plotCom, plotSpine, plotShare, plotLoadUpper, plotLoadLower];
+  const plotGrf = new TimePlot($("plotGrf"), { onSeek });
+  const plotGrfShare = new TimePlot($("plotGrfShare"), { onSeek });
+  const plots = [plotTrunk, plotJoints, plotMoment, plotCom, plotSpine, plotShare, plotLoadUpper, plotLoadLower, plotGrf, plotGrfShare];
   const C = { blue: "#3b82f6", orange: "#f97316", green: "#16a34a", purple: "#8b5cf6", red: "#ef4444", gray: "#64748b" };
 
   function refreshAll() {
@@ -874,7 +881,7 @@
     const mode = $("loadMode").value;
     viewer.setLoadMode(mode);
     $("loadScaleNote").textContent = r ? `${mode === "sag" ? "矢状面" : "合成"} ${fix(viewer.loadMax, 2)} Nm/kg 以上で赤` : "この試行の最大値で赤";
-    if (!r) { $("loadTable").innerHTML = ""; for (const p of [plotLoadUpper, plotLoadLower]) p.setData([], []); return; }
+    if (!r) { $("loadTable").innerHTML = ""; for (const p of [plotLoadUpper, plotLoadLower, plotGrf, plotGrfShare]) p.setData([], []); return; }
     const T = r.frames.map((f) => f.t);
     const L = (key) => r.frames.map((f) => f.loads[key][mode]);
     plotLoadUpper.setData(T, [
@@ -892,7 +899,17 @@
       { label: "足 左", color: C.blue, values: L("ankleL"), dash: [1.5, 2.5] },
       { label: "足 右", color: C.orange, values: L("ankleR"), dash: [1.5, 2.5] },
     ]);
-    for (const p of [plotLoadUpper, plotLoadLower]) p.setCursor(curTime());
+    const pct = (k) => r.frames.map((f) => 100 * f.grf[k][1] / f.grf.bw);
+    plotGrf.setData(T, [
+      { label: "合計", color: C.gray, values: pct("total") },
+      { label: "左", color: C.blue, values: pct("L") },
+      { label: "右", color: C.orange, values: pct("R") },
+    ]);
+    plotGrfShare.setData(T, [
+      { label: "左足の割合", color: C.blue, values: r.frames.map((f) => 100 * f.grf.shareL) },
+      { label: "片脚支持(左100/右0)", color: C.gray, dash: [4, 3], values: r.frames.map((f) => (f.grf.support === "L" ? 100 : f.grf.support === "R" ? 0 : NaN)) },
+    ]);
+    for (const p of [plotLoadUpper, plotLoadLower, plotGrf, plotGrfShare]) p.setCursor(curTime());
     // heatmap: joints x events, plus the peak over the whole trial (largest |value|, with its sign)
     const mk = eventDefs().map((e) => r.markers[e.key]).filter(Boolean);
     const peak = {};
@@ -910,6 +927,7 @@
     };
     $("loadTable").innerHTML = `<tr><th>関節</th>${mk.map((m) => `<th>${m.label}</th>`).join("")}<th>ピーク（全体）</th></tr>` +
       LOAD_JOINTS.map((j) => `<tr><td>${j.label}${mode === "sag" ? `（${j.pos}＋）` : ""}</td>${mk.map((m) => cell(m.loads[j.key][mode])).join("")}${cell(peak[j.key])}</tr>`).join("") +
+      `<tr><td class="note">床反力 鉛直 合計 / 左 / 右 (%体重)</td>${mk.map((m) => `<td class="note">${fix(100 * m.grf.total[1] / m.grf.bw, 0)} / ${fix(100 * m.grf.L[1] / m.grf.bw, 0)} / ${fix(100 * m.grf.R[1] / m.grf.bw, 0)}</td>`).join("")}<td></td></tr>` +
       (mk.length ? "" : `<tr><td colspan="2" class="note">イベントを設定すると、イベント時点の列が表示されます</td></tr>`);
   }
 
