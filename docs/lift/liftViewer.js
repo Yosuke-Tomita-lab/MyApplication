@@ -2,7 +2,7 @@
  * 3D view for the lifting / carrying analyzer (Three.js r128, global THREE + THREE.OrbitControls).
  * World frame from liftAnalysis: X = forward, Y = up, Z = right, origin on the floor at the standing feet.
  */
-import { K } from "./liftAnalysis.js?v=20261204_3";
+import { K } from "./liftAnalysis.js?v=20261204_4";
 
 const BONES = [
   [K.lSho, K.rSho], [K.lHip, K.rHip],
@@ -67,6 +67,8 @@ export class LiftViewer {
     };
     this.comDot = sphere(0.035, 0xef4444);
     this.comFloor = sphere(0.025, 0xef4444);
+    this.comTotalDot = sphere(0.035, 0xf59e0b);      // body + box CoM (while the box is held)
+    this.comTotalFloor = sphere(0.025, 0xf59e0b);
     this.l5Dot = sphere(0.025, 0xfacc15);
     const plGeo = new THREE.BufferGeometry();
     plGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(6), 3));
@@ -208,6 +210,11 @@ export class LiftViewer {
     this.comLine.computeLineDistances();
     this.comLine.geometry.computeBoundingSphere();
     this.l5Dot.position.set(...fr.l5);
+    this.comTotalDot.visible = this.comTotalFloor.visible = fr.holding;
+    if (fr.holding) {
+      this.comTotalDot.position.set(...fr.comTotal);
+      this.comTotalFloor.position.set(fr.comTotal[0], 0.001, fr.comTotal[2]);
+    }
 
     this.box.visible = fr.holding;
     if (fr.holding) {

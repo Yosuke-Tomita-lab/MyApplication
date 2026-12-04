@@ -174,7 +174,7 @@
         <option value="2">平滑化 最強（2 Hz）</option>
         <option value="custom" disabled hidden>平滑化 カスタム</option>
       </select>
-      <span class="note">赤：重心（床への投影つき）　黄：L5/S1 と背骨（または体幹線）　緑：箱</span>
+      <span class="note">赤：身体の重心　橙：身体＋箱の重心（床への投影つき）　黄：L5/S1 と背骨（または体幹線）　緑：箱</span>
     </div>
     <div class="grid g2">
       <div id="viewer"></div>
@@ -231,7 +231,7 @@
       <li>時系列は2次バターワース（往復、ゼロ位相）で平滑化します。3Dモデル欄の「平滑化」で強さを選べます（なし／弱 10 Hz／中 6 Hz／強 4 Hz／最強 2 Hz、既定は中）。3D表示のメッシュ、解析値、グラフ、CSV のすべてに同じ設定が使われます。カメラからの距離の推定は姿勢より大きく揺れるため、体の位置は姿勢とは別に低めの周波数（既定 2 Hz）で平滑化しています。</li>
       <li>単眼カメラでは体の大きさとカメラからの距離を区別できません。身長を入れると、安静立位でのメッシュの身長（足底〜頭頂）が入力値に合うように、すべての位置を同じ倍率で補正します（映像上の見え方は変わらず、距離・重心移動・重心動揺・モーメントの腕の長さが補正されます）。</li>
       <li>L5/S1 は骨格の最下位の背骨関節を使います。骨格がない場合は、股関節中心と肩中心を結ぶ線上の位置（既定 0.18）で近似します。</li>
-      <li>重心は推定メッシュの体積重心（密度一様）です。単眼カメラのためカメラからの距離（奥行き）の誤差が大きく、重心軌跡には数cmの揺れが入ります。</li>
+      <li>重心は推定メッシュの体積重心（密度一様）です。箱を持っている区間は、箱の重さが両手の中央にあるとして、身体＋箱の合成重心も出します（グラフの破線、3Dの橙の点、表、CSV）。単眼カメラのためカメラからの距離（奥行き）の誤差が大きく、重心軌跡には数cmの揺れが入ります。</li>
       <li>重心動揺は、重心を同じメッシュの足首中央に対する位置で計算し、この距離の誤差を打ち消しています（安静立位では足は動かないため）。それでも数mm単位の推定ノイズを含むので、条件間の比較に使い、絶対値の解釈には注意してください。</li>
     </ul>
   </section>
@@ -239,9 +239,9 @@
 
 <script type="module">
   import { StsMeshEstimator, DEFAULT_MODEL_BASE } from "../stsMeshEstimator.js?v=20261204_2";
-  import { TASKS, K, SPINE_JOINTS, analyzeLift, phasesOf, estimateStature } from "./liftAnalysis.js?v=20261204_3";
-  import { LiftViewer } from "./liftViewer.js?v=20261204_3";
-  import { TimePlot, drawSway } from "./liftPlot.js?v=20261204_3";
+  import { TASKS, K, SPINE_JOINTS, analyzeLift, phasesOf, estimateStature } from "./liftAnalysis.js?v=20261204_4";
+  import { LiftViewer } from "./liftViewer.js?v=20261204_4";
+  import { TimePlot, drawSway } from "./liftPlot.js?v=20261204_4";
 
   const $ = (id) => document.getElementById(id);
   const front = $("front"), side = $("side"), overlay = $("overlay");
@@ -776,10 +776,16 @@
     } else {
       plotSpine.setData([], []); plotShare.setData([], []);
     }
+    const s0 = r.settings;
     plotCom.setData(T, [
       { label: "前後(前+)", color: C.blue, values: r.frames.map((f) => f.com[0]) },
       { label: "左右(右+)", color: C.orange, values: r.frames.map((f) => f.com[2]) },
       { label: "上下", color: C.green, values: r.frames.map((f) => f.com[1]) },
+      ...(s0.boxMassKg > 0 ? [
+        { label: "＋箱 前後", color: C.blue, dash: [5, 3], values: r.frames.map((f) => (f.holding ? f.comTotal[0] : NaN)) },
+        { label: "＋箱 左右", color: C.orange, dash: [5, 3], values: r.frames.map((f) => (f.holding ? f.comTotal[2] : NaN)) },
+        { label: "＋箱 上下", color: C.green, dash: [5, 3], values: r.frames.map((f) => (f.holding ? f.comTotal[1] : NaN)) },
+      ] : []),
     ]);
     for (const p of plots) p.setCursor(curTime());
 
@@ -796,15 +802,16 @@
     const pr = (v, d = 1) => (v === null || v === undefined || !Number.isFinite(v) ? "—" : v.toFixed(d));
     const rows = [...r.phases, { label: "全体", ...r.whole }];
     $("phaseTable").innerHTML = `<tr><th>相</th><th>所要時間 (s)</th><th>最大体幹前傾 (°)</th><th>最大股屈曲 左/右 (°)</th><th>最大膝屈曲 左/右 (°)</th>
-      <th>最大L5/S1伸展 (Nm)</th><th>(Nm/kg)</th><th>最大側屈/回旋 (Nm)</th><th>重心移動 前後/左右/上下 (cm)</th></tr>` +
+      <th>最大L5/S1伸展 (Nm)</th><th>(Nm/kg)</th><th>最大側屈/回旋 (Nm)</th><th>重心移動 前後/左右/上下 (cm)</th><th>＋箱 重心移動 (cm)</th></tr>` +
       rows.map((p) => `<tr><td>${p.label}</td><td>${pr(p.duration, 2)}</td><td>${pr(p.maxTrunkFlex)}</td>
         <td>${pr(p.maxHipFlexL, 0)} / ${pr(p.maxHipFlexR, 0)}</td><td>${pr(p.maxKneeFlexL, 0)} / ${pr(p.maxKneeFlexR, 0)}</td>
         <td>${pr(p.peakMExt, 0)}</td><td>${pr(p.peakMExtPerKg, 2)}</td><td>${pr(p.peakMLatAbs, 0)} / ${pr(p.peakMTwistAbs, 0)}</td>
-        <td>${pr(p.comRangeAP * 100)} / ${pr(p.comRangeML * 100)} / ${pr(p.comRangeV * 100)}</td></tr>`).join("");
+        <td>${pr(p.comRangeAP * 100)} / ${pr(p.comRangeML * 100)} / ${pr(p.comRangeV * 100)}</td>
+        <td>${pr(p.comTotalRangeAP * 100)} / ${pr(p.comTotalRangeML * 100)} / ${pr(p.comTotalRangeV * 100)}</td></tr>`).join("");
     const mk = eventDefs().map((e) => r.markers[e.key]).filter(Boolean);
-    $("eventTable").innerHTML = `<tr><th>イベント</th><th>時刻 (s)</th><th>体幹前傾 (°)</th><th>股屈曲 左/右 (°)</th><th>膝屈曲 左/右 (°)</th><th>L5/S1伸展 (Nm)</th><th>重心高 (m)</th><th>手−L5/S1 水平距離 (cm)</th></tr>` +
+    $("eventTable").innerHTML = `<tr><th>イベント</th><th>時刻 (s)</th><th>体幹前傾 (°)</th><th>股屈曲 左/右 (°)</th><th>膝屈曲 左/右 (°)</th><th>L5/S1伸展 (Nm)</th><th>重心高 身体 / ＋箱 (m)</th><th>手−L5/S1 水平距離 (cm)</th></tr>` +
       (mk.length ? mk.map((m) => `<tr><td>${m.label}</td><td>${fix(m.t)}</td><td>${pr(m.trunkFlex)}</td><td>${pr(m.hipFlexL, 0)} / ${pr(m.hipFlexR, 0)}</td>
-        <td>${pr(m.kneeFlexL, 0)} / ${pr(m.kneeFlexR, 0)}</td><td>${pr(m.mExt, 0)}</td><td>${pr(m.comY, 3)}</td><td>${pr(m.gripDistH * 100, 0)}</td></tr>`).join("")
+        <td>${pr(m.kneeFlexL, 0)} / ${pr(m.kneeFlexR, 0)}</td><td>${pr(m.mExt, 0)}</td><td>${pr(m.comY, 3)} / ${pr(m.comTotalY, 3)}</td><td>${pr(m.gripDistH * 100, 0)}</td></tr>`).join("")
         : `<tr><td colspan="8" class="note">イベントを設定すると表示されます</td></tr>`);
     $("spineTable").innerHTML = !r.hasSpine
       ? `<tr><td class="note">背骨の関節を出力するモデル（mhr-body-skel.onnx）で推定した結果がないため表示できません。</td></tr>`
@@ -859,10 +866,10 @@
       L.push("");
     }
     L.push(["相", "所要時間_s", "最大体幹前傾_deg", "最大股屈曲L_deg", "最大股屈曲R_deg", "最大膝屈曲L_deg", "最大膝屈曲R_deg", "最大骨盤前傾_deg", "最大腰椎屈曲_deg", "最大胸椎屈曲_deg",
-      "最大L5S1伸展_Nm", "最大L5S1伸展_Nm_per_kg", "最大L5S1側屈_abs_Nm", "最大L5S1回旋_abs_Nm", "重心移動前後_m", "重心移動左右_m", "重心移動上下_m"].map(q).join(","));
+      "最大L5S1伸展_Nm", "最大L5S1伸展_Nm_per_kg", "最大L5S1側屈_abs_Nm", "最大L5S1回旋_abs_Nm", "重心移動前後_m", "重心移動左右_m", "重心移動上下_m", "身体＋箱重心移動前後_m", "身体＋箱重心移動左右_m", "身体＋箱重心移動上下_m"].map(q).join(","));
     for (const p of [...r.phases, { label: "全体", ...r.whole }]) {
       L.push([q(p.label), fix(p.duration), fix(p.maxTrunkFlex, 2), fix(p.maxHipFlexL, 2), fix(p.maxHipFlexR, 2), fix(p.maxKneeFlexL, 2), fix(p.maxKneeFlexR, 2), fix(p.maxPelvicTilt, 2), fix(p.maxLumbarFlex, 2), fix(p.maxThoracicFlex, 2),
-        fix(p.peakMExt, 2), fix(p.peakMExtPerKg, 3), fix(p.peakMLatAbs, 2), fix(p.peakMTwistAbs, 2), fix(p.comRangeAP, 4), fix(p.comRangeML, 4), fix(p.comRangeV, 4)].join(","));
+        fix(p.peakMExt, 2), fix(p.peakMExtPerKg, 3), fix(p.peakMLatAbs, 2), fix(p.peakMTwistAbs, 2), fix(p.comRangeAP, 4), fix(p.comRangeML, 4), fix(p.comRangeV, 4), fix(p.comTotalRangeAP, 4), fix(p.comTotalRangeML, 4), fix(p.comTotalRangeV, 4)].join(","));
     }
     L.push("");
     if (r.sway) {
@@ -874,7 +881,7 @@
     }
     const ph = phasesOf(task, events);
     L.push(["前面時刻_s", "側面時刻_s", "相", "推定成功", "体幹前傾_deg", "体幹側屈_deg", "股屈曲L_deg", "股屈曲R_deg", "膝屈曲L_deg", "膝屈曲R_deg",
-      "下腿前傾L_deg", "下腿前傾R_deg", "重心前後_m", "重心上下_m", "重心左右_m", "重心速度前後_m_s", "重心速度上下_m_s", "重心速度左右_m_s",
+      "下腿前傾L_deg", "下腿前傾R_deg", "重心前後_m", "重心上下_m", "重心左右_m", "重心速度前後_m_s", "重心速度上下_m_s", "重心速度左右_m_s", "身体＋箱重心前後_m", "身体＋箱重心上下_m", "身体＋箱重心左右_m",
       "重心−足首中央前後_m", "重心−足首中央左右_m", "L5S1前後_m", "L5S1上下_m", "L5S1左右_m", "手中央前後_m", "手中央上下_m", "手中央左右_m", "手L5S1水平距離_m",
       "L5S1伸展_Nm", "L5S1側屈_Nm", "L5S1回旋_Nm", "L5S1伸展_Nm_per_kg", "箱保持",
       "骨盤前傾_deg", "腰椎屈曲_deg", "胸椎屈曲_deg", "上部体幹傾き変化_deg", "寄与_大腿_deg", "寄与_股関節_deg", "寄与_腰椎_deg", "寄与_胸椎_deg",
@@ -883,7 +890,7 @@
       const p = ph.find((p) => Number.isFinite(p.t0) && Number.isFinite(p.t1) && f.t >= p.t0 && f.t < p.t1);
       L.push([fix(f.t), fix(f.t + offset), q(p ? p.label : ""), f.ok ? 1 : 0, fix(f.trunkFlex, 2), fix(f.trunkLat, 2), fix(f.hipFlexL, 2), fix(f.hipFlexR, 2),
         fix(f.kneeFlexL, 2), fix(f.kneeFlexR, 2), fix(f.shankL, 2), fix(f.shankR, 2),
-        ...f.com.map((v) => fix(v, 4)), ...f.comVel.map((v) => fix(v, 4)), fix(f.comRel[0], 4), fix(f.comRel[2], 4), ...f.l5.map((v) => fix(v, 4)), ...f.grip.map((v) => fix(v, 4)), fix(f.gripDistH, 4),
+        ...f.com.map((v) => fix(v, 4)), ...f.comVel.map((v) => fix(v, 4)), ...f.comTotal.map((v) => fix(v, 4)), fix(f.comRel[0], 4), fix(f.comRel[2], 4), ...f.l5.map((v) => fix(v, 4)), ...f.grip.map((v) => fix(v, 4)), fix(f.gripDistH, 4),
         fix(f.mExt, 2), fix(f.mLat, 2), fix(f.mTwist, 2), fix(f.mExt / s.bodyMassKg, 4), f.holding ? 1 : 0,
         fix(f.pelvicTilt, 2), fix(f.lumbarFlex, 2), fix(f.thoracicFlex, 2), fix(f.upperTrunkIncl, 2),
         fix(f.contrib?.thigh, 2), fix(f.contrib?.hip, 2), fix(f.contrib?.lumbar, 2), fix(f.contrib?.thoracic, 2),

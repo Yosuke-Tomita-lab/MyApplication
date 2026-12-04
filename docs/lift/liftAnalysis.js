@@ -19,7 +19,8 @@
  *     upper-trunk inclination; mid and upper trunk as two segments in the L5/S1 moment
  *   - top-down L5/S1 moment: head, trunk above L5/S1, both arms (de Leva 1996 masses), plus the box at the hands
  *     during the holding window; M = sum (r_i - r_L5S1) x m_i (a_i - g). Segment angular momentum is ignored.
- *   - whole-body CoM = volume centroid of the mesh (uniform density). Sway during quiet standing uses the CoM
+ *   - whole-body CoM = volume centroid of the mesh (uniform density); while the box is held, also the body + box
+ *     CoM with the box's mass at the middle of the hands. Sway during quiet standing uses the CoM
  *     relative to the mid-ankle point: both come from the same mesh, so the per-frame camera-distance error of a
  *     single camera (several cm) cancels; the feet do not move while standing quietly.
  */
@@ -386,6 +387,8 @@ export function analyzeLift(rawSamples, o) {
       M = add(M, cross(sub(segPos.grip[i], l5[i]), scl([a[0], a[1] + G, a[2]], boxMass)));
     }
     const gripH = sub(segPos.grip[i], l5[i]);
+    // Body + box CoM while the box is held (box CoM taken at the middle of the hands)
+    const comTotal = holding ? scl(add(scl(com[i], bm), scl(segPos.grip[i], boxMass)), 1 / (bm + boxMass)) : com[i];
     frames.push({
       t: times[i],
       ok: samples[i].ok,
@@ -393,7 +396,7 @@ export function analyzeLift(rawSamples, o) {
       hipFlexL: pelvisTrunk - thighL, hipFlexR: pelvisTrunk - thighR,
       kneeFlexL: shankL - thighL, kneeFlexR: shankR - thighR,
       shankL, shankR,
-      com: com[i], comVel: comVel[i], comRel: comRel[i],
+      com: com[i], comVel: comVel[i], comRel: comRel[i], comTotal,
       l5: l5[i],
       grip: segPos.grip[i],
       gripDistH: Math.hypot(dot(gripH, f), dot(gripH, r)),   // horizontal hands -> L5/S1 distance
@@ -442,7 +445,7 @@ export function analyzeLift(rawSamples, o) {
     for (let i = 1; i < n; i++) if (Math.abs(times[i] - events[e.key]) < Math.abs(times[best] - events[e.key])) best = i;
     const fr = frames[best];
     markers[e.key] = { label: e.label, t: events[e.key], trunkFlex: fr.trunkFlex, hipFlexL: fr.hipFlexL, hipFlexR: fr.hipFlexR,
-      kneeFlexL: fr.kneeFlexL, kneeFlexR: fr.kneeFlexR, mExt: fr.mExt, comY: fr.com[1], gripDistH: fr.gripDistH,
+      kneeFlexL: fr.kneeFlexL, kneeFlexR: fr.kneeFlexR, mExt: fr.mExt, comY: fr.com[1], comTotalY: fr.comTotal[1], gripDistH: fr.gripDistH,
       pelvicTilt: fr.pelvicTilt, lumbarFlex: fr.lumbarFlex, thoracicFlex: fr.thoracicFlex, upperTrunkIncl: fr.upperTrunkIncl,
       contrib: fr.contrib, share: fr.share };
   }
@@ -499,6 +502,14 @@ function summarizeRange(frames, times, t0, t1, bm) {
     peakMTwistAbs: Math.max(pick("mTwist"), -pick("mTwist", Math.min)),
     comRangeAP: comAP[1] - comAP[0], comRangeML: comML[1] - comML[0], comRangeV: comY[1] - comY[0],
     minComY: comY[0],
+    ...(() => {   // body + box CoM displacement (same as the body's when no box is held)
+      let a = [Infinity, -Infinity], m = [Infinity, -Infinity], v = [Infinity, -Infinity];
+      for (let i = r[0]; i <= r[1]; i++) {
+        const c = frames[i].comTotal;
+        a = [Math.min(a[0], c[0]), Math.max(a[1], c[0])]; v = [Math.min(v[0], c[1]), Math.max(v[1], c[1])]; m = [Math.min(m[0], c[2]), Math.max(m[1], c[2])];
+      }
+      return { comTotalRangeAP: a[1] - a[0], comTotalRangeML: m[1] - m[0], comTotalRangeV: v[1] - v[0] };
+    })(),
   };
 }
 
