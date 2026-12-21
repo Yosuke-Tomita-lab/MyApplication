@@ -232,9 +232,13 @@ export class StsMeshEstimator {
     return out;
   }
 
-  /** Forget the tracked person box (call before a new video). */
-  resetTracking() {
+  /**
+   * Forget the tracked person box (call before a new video). With seedBox ([x0, y0, x1, y1] in pixels) the next
+   * frame starts from that box instead of the whole image, to pick one person when several are in view.
+   */
+  resetTracking(seedBox = null) {
     this.box = null;
+    this.seedBox = seedBox;
   }
 
   /** Estimate the body in `source` (a canvas holding the current video frame). */
@@ -242,8 +246,8 @@ export class StsMeshEstimator {
     if (!this.ready) throw new Error("StsMeshEstimator.init() has not finished");
     const W = source.width, H = source.height;
     if (!this.box) {
-      // Bootstrap: whole frame, then refine twice on the person's own keypoints.
-      let box = [0, 0, W, H];
+      // Bootstrap: whole frame (or the seed box), then refine twice on the person's own keypoints.
+      let box = this.seedBox ? this.seedBox.slice() : [0, 0, W, H];
       for (let i = 0; i < 2; i++) {
         const r = await this.run(source, box, W, H);
         box = keypointBox(r.joints2d, W, H);
