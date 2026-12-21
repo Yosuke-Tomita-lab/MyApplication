@@ -180,7 +180,7 @@
       <span class="note" id="personStatus"></span>
     </div>
     <div class="tablewrap"><table id="personTable"></table></div>
-    <p class="note">前面動画の上でドラッグして四角で囲みます。<b>残す人</b>：その時刻から、囲んだ人を追跡して推定します（追跡が別の人に移ったら、その時刻でもう一度囲んでください）。<b>除外</b>：囲んだ範囲を推定のときに黒く塗りつぶします（その場にいる検者や見学者など。既定では動画全体、表で区間を変えられます）。設定はメッシュ推定の前に行ってください。</p>
+    <p class="note">前面動画の上でドラッグして四角で囲みます。<b>残す人</b>：その時刻から、囲んだ人を追跡して推定します（追跡が別の人に移ったら、その時刻でもう一度囲んでください）。<b>除外</b>：囲んだ人を毎フレーム追いかけて黒く塗りつぶし、推定がその人に移ったフレームは捨てます（検者や見学者など。動いても追います。既定では動画全体、表で区間を変えられます。人を追う分、推定時間は除外する人1人につき約2倍になります）。「人を追う」を外すと、囲んだ範囲を固定で塗りつぶします。設定はメッシュ推定の前に行ってください。</p>
     <h3>イベント（側面動画を見ながら、現在の時刻で設定）</h3>
     <div class="tablewrap"><table id="evTable"></table></div>
     <p class="note">キー操作：<kbd>Space</kbd> 再生/停止、<kbd>←</kbd><kbd>→</kbd> 1コマ、<kbd>Shift</kbd>+<kbd>←</kbd><kbd>→</kbd> 1秒、<kbd>1</kbd>〜<kbd>6</kbd> 各イベントを現在時刻に設定。グラフをクリックするとその時刻へ移動します。</p>
@@ -299,11 +299,11 @@
 </main>
 
 <script type="module">
-  import { StsMeshEstimator, DEFAULT_MODEL_BASE } from "../stsMeshEstimator.js?v=20261221_1";
-  import { TASKS, K, SPINE_JOINTS, SPINE_NAMES, MHR70_NAMES, LOAD_JOINTS, analyzeLift, phasesOf, estimateStature } from "./liftAnalysis.js?v=20261221_1";
-  import { calibrateFloor } from "./floorCalib.js?v=20261221_1";
-  import { LiftViewer } from "./liftViewer.js?v=20261221_1";
-  import { TimePlot, drawSway } from "./liftPlot.js?v=20261221_1";
+  import { StsMeshEstimator, DEFAULT_MODEL_BASE } from "../stsMeshEstimator.js?v=20261221_2";
+  import { TASKS, K, SPINE_JOINTS, SPINE_NAMES, MHR70_NAMES, LOAD_JOINTS, analyzeLift, phasesOf, estimateStature } from "./liftAnalysis.js?v=20261221_2";
+  import { calibrateFloor } from "./floorCalib.js?v=20261221_2";
+  import { LiftViewer } from "./liftViewer.js?v=20261221_2";
+  import { TimePlot, drawSway } from "./liftPlot.js?v=20261221_2";
 
   const $ = (id) => document.getElementById(id);
   const front = $("front"), side = $("side"), overlay = $("overlay");
@@ -660,7 +660,42 @@
         const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2, hw = (b[2] - b[0]) * f / 2, hh = (b[3] - b[1]) * f / 2;
         return [Math.max(0, cx - hw), Math.max(0, cy - hh), Math.min(W, cx + hw), Math.min(H, cy + hh)];
       };
-      const lostReset = () => estimator.resetTracking(hasKeep && lastBox ? expandBox(lastBox, 1.3) : null);
+      const lostReset = () => estimator.resetTracking(persSel.length && lastBox ? expandBox(lastBox, 1.3) : null);
+      // An excluded person (track on) is followed with their own box and blacked out frame by frame, so they stay
+      // hidden after walking out of the drawn box. Their box starts from the drawn one at the first active frame and
+      // again at the time it was drawn.
+      const iou = (a, b) => {
+        const ix = Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])), iy = Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+        const I = ix * iy, U = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - I;
+        return U > 0 ? I / U : 0;
+      };
+      const dropState = persSel.map(() => ({ box: null, seeded: false, reseeded: false }));
+      async function trackDropped(t) {
+        const masks = [];
+        for (let j = 0; j < persSel.length; j++) {
+          const p = persSel[j], st = dropState[j];
+          if (!dropActive(p, t)) { st.box = null; st.seeded = false; continue; }
+          if (p.track === false) { masks.push(toPx(p.box)); continue; }
+          let seed = null;
+          if (!st.seeded) { seed = toPx(p.box); st.seeded = true; }
+          else if (!st.reseeded && Number.isFinite(p.t) && t >= p.t - 1e-6) { seed = toPx(p.box); st.reseeded = true; }
+          else if (!st.box) seed = st.last ? expandBox(st.last, 1.3) : toPx(p.box);
+          const saved = { box: estimator.box, seedBox: estimator.seedBox };
+          estimator.box = seed ? null : st.box;
+          estimator.seedBox = seed;
+          try {
+            await estimator.estimate(canvas);
+            st.box = estimator.box ? estimator.box.slice() : null;
+          } catch (e) {
+            if (e && e.gpuFailure) { estimator.box = saved.box; estimator.seedBox = saved.seedBox; throw e; }
+            st.box = null;
+          }
+          estimator.box = saved.box; estimator.seedBox = saved.seedBox;
+          if (st.box) st.last = st.box;
+          masks.push(st.box ? expandBox(st.box, 1.1) : st.last ? expandBox(st.last, 1.3) : toPx(p.box));
+        }
+        return masks;
+      }
       let focal = null;
       const volumes = [];
       const t0 = performance.now();
@@ -668,14 +703,20 @@
         const t = Math.min(tStart + i / fs, Math.max(0, v.duration - 0.001));
         await seekVideo(v, t);
         ctx.drawImage(v, 0, 0, W, H);
-        ctx.fillStyle = "#000";
-        for (const p of persSel) if (dropActive(p, t)) { const [x0, y0, x1, y1] = toPx(p.box); ctx.fillRect(x0, y0, x1 - x0, y1 - y0); }
         const kp = hasKeep ? keepAt(t, persSel) : null;
         if (kp && kp !== seedNow) { seedNow = kp; estimator.resetTracking(toPx(kp.box)); }
         const s = { t: Math.round((tStart + i / fs) * 1e6) / 1e6, ok: false, J: null, com: null, trans: null };
         let mesh = null;
         try {
+          const masks = await trackDropped(t);
+          ctx.fillStyle = "#000";
+          for (const [x0, y0, x1, y1] of masks) ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
           const r = await estimator.estimate(canvas);
+          // the estimate landed on an excluded person (e.g. after the tracked person was lost): drop the frame
+          if (estimator.box && masks.some((m) => iou(m, estimator.box) > 0.4)) {
+            lostReset();
+            throw new Error("excluded person");
+          }
           if (estimator.box) lastBox = estimator.box.slice(); else lostReset();
           const J = new Float32Array(210);
           for (let k = 0; k < 70; k++) for (let a = 0; a < 3; a++) J[k * 3 + a] = r.joints3d[k * 3 + a] + r.camTrans[a];
@@ -988,7 +1029,7 @@
       persons.length ? `残す ${persons.filter((p) => p.type === "keep").length} 件、除外 ${persons.filter((p) => p.type === "drop").length} 件（推定に反映するには、メッシュ推定をやり直してください）` : "";
     const rows = persons.map((p, i) => p.type === "keep"
       ? `<tr><td><b style="color:#16a34a">残す</b></td><td>${fix(p.t, 2)} s から追跡</td><td><button data-pgo="${i}">表示</button> <button data-pt="${i}">時刻＝現在</button></td><td><button data-pdel="${i}">削除</button></td></tr>`
-      : `<tr><td><b style="color:#dc2626">除外</b></td><td>${p.from == null ? "最初" : fix(p.from, 2) + " s"} 〜 ${p.to == null ? "最後" : fix(p.to, 2) + " s"}</td><td><button data-pgo="${i}">表示</button> <button data-pfrom="${i}">開始＝現在</button> <button data-pto="${i}">終了＝現在</button> <button data-pall="${i}">全体</button></td><td><button data-pdel="${i}">削除</button></td></tr>`);
+      : `<tr><td><b style="color:#dc2626">除外</b></td><td>${p.from == null ? "最初" : fix(p.from, 2) + " s"} 〜 ${p.to == null ? "最後" : fix(p.to, 2) + " s"}</td><td><button data-pgo="${i}">表示</button> <button data-pfrom="${i}">開始＝現在</button> <button data-pto="${i}">終了＝現在</button> <button data-pall="${i}">全体</button> <label class="note" title="オフにすると囲んだ範囲を固定で塗りつぶします"><input type="checkbox" data-ptrack="${i}"${p.track === false ? "" : " checked"}> 人を追う</label></td><td><button data-pdel="${i}">削除</button></td></tr>`);
     $("personTable").innerHTML = rows.length ? `<tr><th>種類</th><th>時刻・区間</th><th></th><th></th></tr>${rows.join("")}` : "";
     drawOverlay(curTime());
   }
@@ -999,12 +1040,16 @@
     if (!b) return;
     const d = b.dataset, t = Math.round(curTime() * 1000) / 1000;
     if (d.pdel != null) persons.splice(Number(d.pdel), 1);
-    else if (d.pgo != null) { const p = persons[Number(d.pgo)]; seekTo(p.type === "keep" ? p.t : p.from ?? 0); }
+    else if (d.pgo != null) { const p = persons[Number(d.pgo)]; seekTo(Number.isFinite(p.t) ? p.t : p.from ?? 0); }
     else if (d.pt != null) persons[Number(d.pt)].t = t;
     else if (d.pfrom != null) persons[Number(d.pfrom)].from = t;
     else if (d.pto != null) persons[Number(d.pto)].to = t;
     else if (d.pall != null) { persons[Number(d.pall)].from = null; persons[Number(d.pall)].to = null; }
     updatePersonUi();
+  };
+  $("personTable").onchange = (e) => {
+    const d = e.target.dataset;
+    if (d.ptrack != null) { persons[Number(d.ptrack)].track = e.target.checked; updatePersonUi(); }
   };
   const dropActive = (p, t) => p.type === "drop" && (p.from == null || t >= p.from - 1e-6) && (p.to == null || t <= p.to + 1e-6);
   /** The "keep" box in effect at time t: the latest one set at or before t (else the earliest one). */
@@ -1051,7 +1096,7 @@
     const box = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
     if (box[2] - box[0] > 0.01 && box[3] - box[1] > 0.01) {
       const t = Math.round(curTime() * 1000) / 1000;
-      persons.push(personMode === "keep" ? { type: "keep", t, box } : { type: "drop", box, from: null, to: null });
+      persons.push(personMode === "keep" ? { type: "keep", t, box } : { type: "drop", t, box, from: null, to: null, track: true });
       personMode = null;
     }
     updatePersonUi();
